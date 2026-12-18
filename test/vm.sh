@@ -234,6 +234,7 @@ screendump() {
     local png=$1 ppm=${1%.png}.ppm q
     q=${ppm//\\/\\\\}
     q=${q//\"/\\\"}
+    rm -f "$png"
     if monitor "screendump \"$q\"" && sleep 1 && ppm_to_png "$ppm" "$png"; then
         say "screen saved: $png"
     else
