@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading the Cursor .deb package..."
-wget -qO "$tmp/cursor.deb" "https://downloader.cursor.sh/linux/deb/x64"
+wget -qO "$tmp/cursor.deb" "https://api2.cursor.sh/updates/download/golden/linux-x64-deb/cursor/latest"
 chmod 644 "$tmp/cursor.deb"
 
 echo "Installing Cursor..."
