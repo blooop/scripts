@@ -36,6 +36,7 @@ check '-append autoinstall ds=nocloud-net;s=http://10\.0\.2\.2:[0-9]+/ ' "the ke
 check "file=$SETUP_VM_DIR/interactive.qcow2,if=virtio" "installs to interactive.qcow2"
 check "qemu-img create -q -f qcow2 $SETUP_VM_DIR/interactive.qcow2" "makes a fresh interactive.qcow2"
 check '-no-reboot' "stops at the installer's reboot"
+check "file=$SETUP_VM_DIR/OVMF_VARS.interactive.fd" "uses firmware variables of its own"
 check '-display none' "takes SETUP_VM_DISPLAY"
 if grep -q "file=$SETUP_VM_DIR/disk.qcow2" <<<"$log"; then fail "it used the snapshot disk"; else pass "it does not use the snapshot disk"; fi
 if [[ $(cat "$SETUP_VM_DIR/disk.qcow2") == snapshot-disk ]]; then pass "the snapshot disk is unchanged"; else fail "the snapshot disk changed"; fi
