@@ -30,6 +30,14 @@ if ((${#missing[@]})); then
     exit 1
 fi
 
+if [[ -e $out || -L $out ]]; then
+    [[ -d $out && ! -L $out ]] || { echo "pages/build.sh: ERROR: $out is not a directory" >&2; exit 1; }
+    while IFS= read -r -d '' name; do
+        [[ ($name == ai || $name == setup) && -f $out/$name && ! -L $out/$name ]] && continue
+        echo "pages/build.sh: ERROR: $out is not a previous build (it holds $name); give a new OUTDIR" >&2
+        exit 1
+    done < <(find "$out" -mindepth 1 -printf '%P\0')
+fi
 rm -rf "$out"
 mkdir -p "$out"
 for pair in "${ALLOW[@]}"; do

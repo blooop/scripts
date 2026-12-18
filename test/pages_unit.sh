@@ -102,6 +102,20 @@ rejects_with "an ai whose interactive-sections sit under another top-level key" 
 s=$(new_site symlink); cp "$good/setup" "$TMP/outside"; ln -sf "$TMP/outside" "$s/setup"
 rejects "a symlink out of the site" "$s"
 
+mkdir -p "$TMP/notsite"; echo keep > "$TMP/notsite/keep"
+if out=$("$REPO/pages/build.sh" "$TMP/notsite" 2>&1); then
+    fail "build.sh built into a directory that holds other files"
+elif [[ -f $TMP/notsite/keep ]] && grep -q 'not a previous build' <<<"$out"; then
+    pass "build.sh refuses a directory that holds other files, and keeps them"
+else
+    fail "build.sh: keep=$([[ -f $TMP/notsite/keep ]] && echo yes || echo no): $out"
+fi
+if out=$("$REPO/pages/build.sh" "$good" 2>&1); then
+    pass "build.sh builds again over a previous build"
+else
+    fail "build.sh refused a previous build: $out"
+fi
+
 # build.sh fails clearly when pages/setup is missing.
 fake=$TMP/repo
 mkdir -p "$fake/pages" "$fake/autoinstall"
