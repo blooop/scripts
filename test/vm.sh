@@ -316,15 +316,22 @@ cmd_run() {
     verdict "$status" "$RUN_DIR/summary"
 }
 
-# verdict <exit status> <summary file>: pass only on exit 0 and no failed core step.
+# verdict <exit status> <summary file>: pass only on exit 0, a summary of valid
+# step lines (blank lines aside) with at least one step, and no failed core step.
 verdict() {
-    local status=$1 summary=$2
+    local status=$1 summary=$2 line n=0 steps=0 core_failed=0
+    local valid='^(ok|fail|skip)[[:space:]]+(core|optional)[[:space:]]+[^[:space:]]'
     [[ $status == 0 ]] || { say "FAIL: setup exited $status"; return 1; }
     [[ -s $summary ]] || { say "FAIL: setup wrote no summary"; return 1; }
-    if grep -qE '^fail[[:space:]]+core([[:space:]]|$)' "$summary"; then
-        say "FAIL: a core step failed"
-        return 1
-    fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        n=$((n + 1))
+        [[ $line =~ ^[[:space:]]*$ ]] && continue
+        [[ $line =~ $valid ]] || { say "FAIL: summary line $n: $line"; return 1; }
+        steps=$((steps + 1))
+        [[ $line =~ ^fail[[:space:]]+core[[:space:]] ]] && core_failed=1
+    done <"$summary"
+    ((steps > 0)) || { say "FAIL: summary has no step line"; return 1; }
+    ((core_failed == 0)) || { say "FAIL: a core step failed"; return 1; }
     say "PASS"
 }
 

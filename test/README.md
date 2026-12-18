@@ -22,8 +22,8 @@ desktop. It saves a screenshot, powers off and takes the qcow2 snapshot
 
 `bash test/vm_unit.sh` runs the unit checks for `vm.sh` in `test/unit/`. They need no VM.
 
-`run` exits 0 only when the setup script exits 0 and its summary has no failed core
-step.
+`run` exits 0 only when the setup script exits 0 and its summary has only valid step
+lines, at least one, and no failed core step.
 
 The ISO, `disk.qcow2`, the firmware variables, `serial.log`, `desktop.png` and the
 `run/` results all go in `~/.cache/setup-vm/`. Set `SETUP_VM_DIR` to move them.
@@ -102,8 +102,9 @@ runs `/usr/local/bin/setup-vm-hook`. The hook does these steps:
 `vm.sh run` passes when all of these are true:
 
 - `exit-status` is `0`.
-- `summary` is not empty.
-- No line in `summary` starts with `fail core`.
+- Each line in `summary` is a step line in the form above, or is blank.
+- `summary` has at least one step line.
+- No step line starts with `fail core`.
 
 On the host, the results are in `~/.cache/setup-vm/run/`: `exit-status`, `summary`,
 `output.log`, `state/`, `serial.log` and `screen.png`.
