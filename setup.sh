@@ -573,11 +573,11 @@ repo_key() {
 
 # clone_has_local_work <dir>: true when the clone has changes or commits that
 # exist only in it: uncommitted or untracked files, stashes, or commits on no
-# remote-tracking branch.
+# remote-tracking branch (a detached HEAD included).
 clone_has_local_work() {
     [[ -n $(git -C "$1" status --porcelain 2>/dev/null) ]] && return 0
     [[ -n $(git -C "$1" stash list 2>/dev/null) ]] && return 0
-    [[ -n $(git -C "$1" log --oneline --branches --not --remotes 2>/dev/null) ]] && return 0
+    [[ -n $(git -C "$1" log --oneline HEAD --branches --not --remotes 2>/dev/null) ]] && return 0
     return 1
 }
 

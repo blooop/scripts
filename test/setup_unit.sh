@@ -330,6 +330,9 @@ check "dotfiles: other repo, unpushed commit: kept" "rc=0 $T/srcA" \
 D4=$T/dots-same
 check "dotfiles: same repo with a ref: checks out the ref, no move" "rc=0 alt 0" \
     "$(dots "$D4" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D4/chezmoi" branch --show-current) $(grep -c WARNING "$D4/out")"
+D7=$T/dots-detached
+check "dotfiles: other repo, commit on a detached HEAD: kept, nothing moved" "rc=0 $T/srcA 0" \
+    "$(PREP='git checkout -q --detach && git commit -q --allow-empty -m local' dots "$D7") $(git -C "$D7/chezmoi" config --get remote.origin.url) $(find "$D7" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
 D6=$T/dots-badurl
 check "dotfiles: other repo, clone fails: old clone back in place" "rc=1 $T/srcA 0 1" \
     "$(dots "$D6" DOTFILES_URL="$T/nosuch" SETUP_DOTFILES_REPO="$T/nosuch") $(git -C "$D6/chezmoi" config --get remote.origin.url) $(find "$D6" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c 'moves the old clone back' "$D6/out")"
