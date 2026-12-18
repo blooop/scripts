@@ -1,7 +1,8 @@
 #!/bin/bash
 # Installs Google Chrome from Google's .deb. The package adds Google's apt
-# source, so later updates come with 'apt upgrade'. setup.sh runs this as a
-# core step, before the browser logins, so it has no menu header.
+# source, so later updates come with 'apt upgrade'. setup.sh runs this as its
+# own step, before the menu items and the browser logins, so it has no menu
+# header.
 
 set -euo pipefail
 
