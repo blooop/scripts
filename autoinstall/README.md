@@ -7,16 +7,40 @@
 
 ## Install a laptop
 
-1. Write the ISO to a stick with `flash_ubuntu_usb.sh` and boot it.
-2. In the installer, choose **Automated with autoinstall file**.
-3. Type `https://blooop.github.io/scripts/ai` and press **Import**. Type the
-   `https://` too. The installer rejects a URL with no scheme as "Invalid URL".
-4. The installer asks only for the network, the disk (with encryption) and the
-   user and hostname. Language (`en_GB.UTF-8`), keyboard (`gb`), timezone
-   (`Europe/London`), third-party drivers and codecs are fixed in the file.
+This is what the VM test showed with the 26.04.1 ISO.
 
-Known 26.04 gaps: one partition confirmation still shows, and the first-boot
-wizard can reset the hostname. `setup.sh` checks the hostname.
+1. Write the ISO to a stick with `flash_ubuntu_usb.sh` and boot it. The boot menu
+   starts **Try or Install Xubuntu** by itself.
+2. The live desktop opens. No installer window opens by itself. Double-click
+   **Install Xubuntu 26.04.1 LTS** on the desktop.
+3. Click **Next** on the first pages until the installer asks "How would you like
+   to install Xubuntu?". On the network page, connect to the Wi-Fi: the next step
+   downloads the file. The language and keyboard choices do not matter, because the
+   file sets them.
+4. Choose **Automated with autoinstall file** and click **Next**.
+5. Type `https://blooop.github.io/scripts/ai` and click **Import**. Type the
+   `https://` too. The installer rejects a URL with no scheme as "Invalid URL".
+   No "continue with autoinstall?" question follows. The installer goes to the
+   next page at once, and **Back** is disabled from here on.
+6. The installer then shows only these pages:
+   1. Internet connection. Choose the Wi-Fi here.
+   2. Disk setup: erase the disk, or manual installation.
+   3. Encryption and file system: none, a passphrase, or advanced options.
+   4. Create your account: your name, the computer name, the user name and the
+      password.
+   5. Ready to install. This page is the last confirmation before the installer
+      erases the disk. It says "Proprietary software: None". That is wrong. The
+      installer still installs the drivers and codecs (`ubuntu-restricted-addons`).
+7. Click **Install**. When the install ends, restart and remove the stick.
+8. The first boot goes to the login screen. No first-boot wizard shows, and the
+   computer name is the one you typed. Cloud-init sets the language
+   (`en_GB.UTF-8`) and timezone (`Europe/London`) during this boot. At the end of
+   the install they are still `C.UTF-8` and UTC, and that is normal.
+9. Log in. A terminal named `setup` opens and runs the one-liner. See the next
+   section.
+
+The keyboard (`gb`), third-party drivers and codecs are fixed in the file too. No
+page asks for the language, keyboard, timezone, apps, or drivers and codecs.
 
 ## The first-login hook
 
@@ -44,6 +68,16 @@ When setup exits 0, the hook removes itself in two steps:
 When setup fails, the terminal stays open with the exit status, and the hook runs
 again at the next login.
 
+When the download fails, the terminal shows:
+
+```
+Could not download https://blooop.github.io/scripts/setup.
+Connect to the network, then press Enter to try again (Ctrl+C stops).
+```
+
+The hook files stay, and the hook runs again at the next login. The message is the
+same when the network works but the site gives an error.
+
 ## Test the interactive file in the VM
 
 Run this with no other VM from `test/vm.sh` running:
@@ -59,10 +93,12 @@ is. The VM stops when the installer reboots.
 
 What you should see, in this order:
 
-1. The installer window opens on the network page (wired in the VM).
-2. The disk pages, where encryption is one of the choices.
-3. The user and hostname page.
-4. A summary page before the install, then the install progress.
+1. The live desktop, with no installer window. Double-click **Install Xubuntu
+   26.04.1 LTS** on the desktop. The installer service already has the file.
+2. The installer opens on the Internet connection page. The VM has a wired network.
+3. Disk setup, then Encryption and file system.
+4. Create your account, with the computer name.
+5. Ready to install, then the install progress.
 
 No page shows for language, keyboard, timezone, or drivers and codecs.
 
@@ -77,5 +113,15 @@ A wrong result is any of these:
 With `SETUP_VM_DISPLAY=none` the VM has no window. Save the screen from another
 shell with `test/vm.sh screen FILE.png`.
 
-This check does not cover the URL that you type on a real laptop. To check that
-step, boot with `test/vm.sh gui --iso` and type the URL by hand.
+To boot the installed system, run `test/vm.sh gui --installed`. It boots
+`interactive.qcow2` with no ISO. Log in, and the `setup` terminal opens.
+
+To test the URL that you type on a real laptop, run:
+
+```sh
+test/vm.sh gui --iso autoinstall/xubuntu-26.04.yaml
+```
+
+It boots the plain ISO and serves the file. It prints the URL to type, for example
+`http://10.0.2.2:34711/user-data`. Follow "Install a laptop" from step 2, with that
+URL. The same pages show as with `--autoinstall`.

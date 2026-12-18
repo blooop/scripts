@@ -9,8 +9,9 @@
 test/vm.sh install           # empty disk -> autoinstall -> logged-in desktop -> snapshot
 test/vm.sh run               # back to the snapshot, boot, run setup.sh, report
 test/vm.sh run --script F    # the same, but run the file F instead of setup.sh
-test/vm.sh gui               # open the VM in a window (--reset: from the snapshot first;
-                             #   --iso: boot the installer ISO)
+test/vm.sh gui               # open the VM in a window (--reset: from the snapshot first)
+test/vm.sh gui --iso [F]     # boot the plain installer ISO on a disk of its own, and
+                             #   serve F at the URL that it prints
 test/vm.sh gui --autoinstall F   # boot the installer with the autoinstall file F, on a
                              #   disk of its own; see autoinstall/README.md
 test/vm.sh gui --installed   # boot the system that --iso or --autoinstall installed
