@@ -195,7 +195,7 @@ check "profile: bad value fails, not saved" "1|personal" \
 check "summary ok exit" 0 "$?"
 check "summary lines" $'ok core sudo\nskip core github-login (unattended)\nfail optional b.sh' "$(cat "$T/summary")"
 (
-    STEPS=() SETUP_SUMMARY_FILE=$T/summary
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null
     trap finish EXIT
     run_step optional fine true
     run_step core broken false
