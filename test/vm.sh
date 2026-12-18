@@ -35,6 +35,13 @@ WAIT_STEP=${WAIT_STEP:-5}
 say() { echo "vm.sh: $*"; }
 die() { echo "vm.sh: ERROR: $*" >&2; exit 1; }
 
+for t in INSTALL BOOT RUN HOOK_START; do
+    v=${t}_TIMEOUT
+    [[ ${!v} =~ ^[1-9][0-9]*$ ]] \
+        || die "SETUP_VM_${t}_TIMEOUT='${!v}' is not a time; use whole seconds (5400), with no unit"
+done
+unset t v
+
 usage() {
     sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
