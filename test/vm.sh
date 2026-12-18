@@ -3,7 +3,12 @@
 #
 #   test/vm.sh install            empty disk -> autoinstall -> logged-in desktop -> snapshot
 #   test/vm.sh run [--script F]   back to the snapshot, boot, run setup.sh (or F), report
-#   test/vm.sh gui [--reset|--iso] open the VM in a window
+#   test/vm.sh gui [--reset]      open the VM in a window
+#   test/vm.sh gui --iso [F]      boot the installer ISO on a fresh disk of its own
+#                                 (interactive.qcow2); serve F for its URL page
+#   test/vm.sh gui --autoinstall F the same, with F as autoinstall on the kernel line
+#   test/vm.sh gui --installed    boot the system that --iso or --autoinstall installed
+#   test/vm.sh screen F.png       save the screen of the running VM
 #   test/vm.sh stop               stop the VM that this script started
 #
 # The result contract with setup.sh is in test/README.md. State lives in
@@ -43,7 +48,7 @@ done
 unset t v
 
 usage() {
-    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -107,6 +112,8 @@ check_not_running() {
 # ─── QEMU ──────────────────────────────────────────────────────────────────────
 QEMU_PID=
 HTTP_PID=
+BOOT_ARGS=()
+SEED_URL=
 
 cleanup() {
     [[ -n $HTTP_PID ]] && kill "$HTTP_PID" 2>/dev/null || true
@@ -246,6 +253,7 @@ screendump() {
     local png=$1 ppm=${1%.png}.ppm q
     q=${ppm//\\/\\\\}
     q=${q//\"/\\\"}
+    rm -f "$png"
     if monitor "screendump \"$q\"" && sleep 1 && ppm_to_png "$ppm" "$png"; then
         say "screen saved: $png"
     else
@@ -284,16 +292,8 @@ sys.exit(0 if any(s.get("name") == sys.argv[1] for s in snaps) else 1)
 ' "$SNAP" "$info" 2>/dev/null
 }
 
-# ─── install ───────────────────────────────────────────────────────────────────
-cmd_install() {
-    check_host install
-    check_not_running
-    mkdir -p "$STATE"
-
-    say "step 1/4: get and verify the ISO"
-    "$REPO/flash_ubuntu_usb.sh" "$FLAVOUR" "$VERSION" /dev/null --dry-run --dir "$STATE"
-
-    say "step 2/4: extract the kernel and initrd"
+# extract_boot: copy the kernel and initrd out of the ISO into $STATE/boot, once.
+extract_boot() {
     local boot=$STATE/boot
     mkdir -p "$boot"
     if [[ ! -s $boot/vmlinuz || $boot/vmlinuz -ot $ISO ]]; then
@@ -306,28 +306,48 @@ cmd_install() {
         chmod u+w "$boot"/*
         touch "$boot/vmlinuz"
     fi
+}
 
-    say "step 3/4: serve the autoinstall seed"
+# serve_seed <autoinstall file>: serve the file as a NoCloud seed on a local port, and
+# set BOOT_ARGS to boot the ISO's kernel with it. `autoinstall` on the kernel command
+# line skips the "continue?" question. The guest reaches the host's 127.0.0.1 as
+# 10.0.2.2 (user-mode network).
+serve_seed() {
     local seed=$STATE/seed port
     rm -rf "$seed" && mkdir -p "$seed"
-    cp "$REPO/autoinstall/xubuntu-26.04-vm.yaml" "$seed/user-data"
+    cp "$1" "$seed/user-data"
     : > "$seed/meta-data"
     : > "$seed/vendor-data"
     port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
     python3 -m http.server --bind 127.0.0.1 --directory "$seed" "$port" >"$STATE/seed-http.log" 2>&1 &
     HTTP_PID=$!
+    SEED_URL=http://10.0.2.2:$port/user-data
+    local cmdline="autoinstall ds=nocloud-net;s=http://10.0.2.2:$port/ console=tty0 console=ttyS0,115200 ---"
+    BOOT_ARGS=(-kernel "$STATE/boot/vmlinuz" -initrd "$STATE/boot/initrd" -append "$cmdline")
+}
+
+# ─── install ───────────────────────────────────────────────────────────────────
+cmd_install() {
+    check_host install
+    check_not_running
+    mkdir -p "$STATE"
+
+    say "step 1/4: get and verify the ISO"
+    "$REPO/flash_ubuntu_usb.sh" "$FLAVOUR" "$VERSION" /dev/null --dry-run --dir "$STATE"
+
+    say "step 2/4: extract the kernel and initrd"
+    extract_boot
+
+    say "step 3/4: serve the autoinstall seed"
+    serve_seed "$REPO/autoinstall/xubuntu-26.04-vm.yaml"
 
     rm -f "$DISK"
     qemu-img create -q -f qcow2 "$DISK" "$DISK_SIZE"
     cp "$OVMF_VARS" "$VARS"
     chmod u+w "$VARS"
 
-    # `autoinstall` on the kernel command line skips the "continue?" question.
-    # The guest reaches the host's 127.0.0.1 as 10.0.2.2 (user-mode network).
-    local cmdline="autoinstall ds=nocloud-net;s=http://10.0.2.2:$port/ console=tty0 console=ttyS0,115200 ---"
     say "step 4/4: install (a full install takes 10-30 minutes with KVM)"
-    start_vm none -no-reboot -cdrom "$ISO" \
-        -kernel "$boot/vmlinuz" -initrd "$boot/initrd" -append "$cmdline"
+    start_vm none -no-reboot -cdrom "$ISO" "${BOOT_ARGS[@]}"
     local rc=0
     wait_for "$INSTALL_TIMEOUT" "install finished" vm_gone || rc=$?
     ((rc == 0)) || die "install did not finish in ${INSTALL_TIMEOUT}s (see $SERIAL)"
@@ -429,22 +449,73 @@ verdict() {
 
 # ─── gui ───────────────────────────────────────────────────────────────────────
 cmd_gui() {
-    local mode=disk
+    local mode=disk file=
     case ${1:-} in
-        --reset) mode=reset ;;
-        --iso) mode=iso ;;
+        --reset) mode=reset; shift ;;
+        --iso)
+            mode=iso
+            shift
+            if [[ -n ${1:-} && $1 != -* ]]; then
+                file=$1
+                [[ -f $file ]] || die "no such file: $file"
+                shift
+            fi
+            ;;
+        --autoinstall)
+            mode=autoinstall
+            file=${2:-}
+            [[ -n $file ]] || die "--autoinstall needs a file"
+            [[ -f $file ]] || die "no such file: $file"
+            shift 2
+            ;;
+        --installed) mode=installed; shift ;;
         "") ;;
         *) die "unknown option for gui: $1" ;;
     esac
+    (($# == 0)) || die "unexpected argument: $1"
     check_host
     check_not_running
-    local extra=()
+    local extra=() display=${SETUP_VM_DISPLAY:-gtk}
     case $mode in
-        iso)
+        iso | autoinstall)
+            # Install to a fresh disk of its own, so the snapshot disk of `install` stays.
             [[ -f $ISO ]] || die "no ISO; run test/vm.sh install first (it downloads the ISO)"
-            [[ -f $DISK ]] || qemu-img create -q -f qcow2 "$DISK" "$DISK_SIZE"
-            [[ -f $VARS ]] || { cp "$OVMF_VARS" "$VARS"; chmod u+w "$VARS"; }
-            extra=(-cdrom "$ISO" -boot menu=on)
+            DISK=$STATE/interactive.qcow2
+            VARS=$STATE/OVMF_VARS.interactive.fd
+            rm -f "$DISK"
+            qemu-img create -q -f qcow2 "$DISK" "$DISK_SIZE"
+            cp "$OVMF_VARS" "$VARS"
+            chmod u+w "$VARS"
+            extra=(-cdrom "$ISO")
+            if [[ $mode == autoinstall ]]; then
+                # The kernel-argument route: the installer gets the file at boot.
+                extract_boot
+                serve_seed "$file"
+                extra+=("${BOOT_ARGS[@]}")
+                say "installer with $file on $DISK"
+            elif [[ -n $file ]]; then
+                # The URL route: type the URL in the installer's "automated" page.
+                serve_seed "$file"
+                say "installer on $DISK; in its autoinstall page, type: $SEED_URL"
+            fi
+            say "the VM stops when the installer reboots"
+            start_vm "$display" -no-reboot "${extra[@]}"
+            wait "$QEMU_PID" || true
+            QEMU_PID=
+            return 0
+            ;;
+        installed)
+            # The first boot of an interactive install: its disk, its firmware
+            # variables, no ISO. No shared directories: the interactive file has no
+            # VM hook to read them.
+            DISK=$STATE/interactive.qcow2
+            VARS=$STATE/OVMF_VARS.interactive.fd
+            [[ -f $DISK && -f $VARS ]] \
+                || die "no interactive.qcow2 to boot; install one with: test/vm.sh gui --autoinstall F"
+            start_vm "$display"
+            wait "$QEMU_PID" || true
+            QEMU_PID=
+            return 0
             ;;
         reset)
             has_snapshot || die "no '$SNAP' snapshot; run: test/vm.sh install"
@@ -457,11 +528,23 @@ cmd_gui() {
     esac
     mkdir -p "$RUN_DIR"
     rm -f "$RUN_DIR/request" "$RUN_DIR/entry.sh"
-    start_vm gtk "${extra[@]}" \
+    start_vm "$display" "${extra[@]}" \
         -virtfs local,path="$REPO",mount_tag=scripts,security_model=none,readonly=on \
         -virtfs local,path="$RUN_DIR",mount_tag=setup_run,security_model=none
     wait "$QEMU_PID" || true
     QEMU_PID=
+}
+
+# screen <png>: save the screen of the VM that runs now.
+cmd_screen() {
+    local png=${1:-}
+    [[ -n $png ]] || die "usage: test/vm.sh screen FILE.png"
+    if ! [[ -f $PIDFILE ]] || ! vm_running "$(cat "$PIDFILE")"; then
+        die "no VM from this script runs"
+    fi
+    png=$(realpath -m "$png")
+    screendump "$png"
+    [[ -s $png ]]
 }
 
 cmd_stop() {
@@ -485,5 +568,6 @@ case ${1:-} in
     run) shift; cmd_run "$@" ;;
     gui) shift; cmd_gui "$@" ;;
     stop) cmd_stop ;;
+    screen) shift; cmd_screen "$@" ;;
     *) usage ;;
 esac

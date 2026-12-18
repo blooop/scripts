@@ -9,10 +9,18 @@
 test/vm.sh install           # empty disk -> autoinstall -> logged-in desktop -> snapshot
 test/vm.sh run               # back to the snapshot, boot, run setup.sh, report
 test/vm.sh run --script F    # the same, but run the file F instead of setup.sh
-test/vm.sh gui               # open the VM in a window (--reset: from the snapshot first;
-                             #   --iso: boot the installer ISO, for the interactive file)
+test/vm.sh gui               # open the VM in a window (--reset: from the snapshot first)
+test/vm.sh gui --iso [F]     # boot the plain installer ISO on a disk of its own, and
+                             #   serve F at the URL that it prints
+test/vm.sh gui --autoinstall F   # boot the installer with the autoinstall file F, on a
+                             #   disk of its own; see autoinstall/README.md
+test/vm.sh gui --installed   # boot the system that --iso or --autoinstall installed
+test/vm.sh screen F.png      # save the screen of the running VM
 test/vm.sh stop              # stop a VM that this script started
 ```
+
+`SETUP_VM_DISPLAY` sets the QEMU display of `gui` (default `gtk`; `none` for no
+window).
 
 `install` downloads the ISO once and checks its signed checksum with
 `flash_ubuntu_usb.sh --dry-run`. Then it installs with
@@ -40,6 +48,7 @@ Nothing goes in the repo.
 | `SETUP_VM_RUN_TIMEOUT` | `3600` s |
 | `SETUP_VM_HOOK_START_TIMEOUT` | `120` s from the desktop to the start of the run |
 | `SETUP_VM_SCRIPT` | none, same as `--script` |
+| `SETUP_VM_DISPLAY` | `gtk`, the display of `gui` |
 
 ## Host packages
 

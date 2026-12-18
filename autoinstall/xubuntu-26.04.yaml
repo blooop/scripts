@@ -1,0 +1,89 @@
+#cloud-config
+# Xubuntu 26.04 autoinstall for a real laptop. The GitHub Pages site serves it at
+# https://blooop.github.io/scripts/ai: in the installer, choose "Automated with
+# autoinstall file" and type that URL, with the https://.
+#
+# It fixes the language, keyboard, timezone, drivers and codecs. The installer
+# still asks for the network (Wi-Fi), the disk and encryption, and the user and
+# hostname. The desktop installer maps these section names to its pages.
+#
+# On the first login a terminal opens and runs the one-liner from the same site.
+# The hook and how it removes itself: autoinstall/README.md.
+autoinstall:
+  version: 1
+  interactive-sections:
+    - network
+    - storage
+    - identity
+  locale: en_GB.UTF-8
+  keyboard:
+    layout: gb
+  timezone: Europe/London
+  source:
+    search_drivers: true
+  codecs:
+    install: true
+  drivers:
+    install: true
+  late-commands:
+    - |
+      set -e
+      T=/target
+
+      cat > $T/usr/local/bin/setup-first-login <<'EOF'
+      #!/bin/bash
+      # First-login hook: run the one-command setup. When it succeeds, stop
+      # this hook for this user, and remove it for all users if sudo still
+      # holds the password that setup.sh asked for. Details: autoinstall/README.md
+      # in https://github.com/blooop/scripts.
+      url=https://blooop.github.io/scripts/setup
+      system=/etc/xdg/autostart/setup.desktop
+      echo "Laptop setup. This runs: wget -qO- $url | bash"
+      echo
+      script=$(mktemp)
+      trap 'rm -f "$script"' EXIT
+      command -v nm-online >/dev/null && nm-online -q -t 60
+      # wget exit status: 4 is a network failure (no link, no DNS); 8 is an
+      # error answer from the site (for example 404). An empty page is a site
+      # fault too. Ctrl+C stops; the hook stays, so it runs at the next login.
+      while :; do
+        w=0
+        wget -qO "$script" "$url" || w=$?
+        [ "$w" -eq 0 ] && [ -s "$script" ] && break
+        echo "Could not download $url (wget exit $w)."
+        case $w in
+          4) echo "No network. Connect to the network (Wi-Fi), then press Enter to try again." ;;
+          0|8) echo "The network works, but the site gave an error. The site can be down for a"
+             echo "short time: press Enter to try again, or try again later." ;;
+          5) echo "The secure connection failed. Check the date and time, then press Enter to try again." ;;
+          *) echo "Check the network, then press Enter to try again." ;;
+        esac
+        echo "Ctrl+C stops. Setup then runs again at the next login."
+        read -r _ || exit 1
+      done
+      bash "$script"
+      rc=$?
+      echo
+      if [ "$rc" -ne 0 ]; then
+        echo "Setup exited $rc. It runs again at the next login."
+        echo "To run it now: wget -qO- $url | bash"
+        exit "$rc"
+      fi
+      mkdir -p "$HOME/.config/autostart"
+      printf '[Desktop Entry]\nHidden=true\n' > "$HOME/.config/autostart/setup.desktop"
+      if sudo -n rm -f "$system" 2>/dev/null; then
+        echo "Setup finished. This window does not open again."
+      else
+        echo "Setup finished. This window does not open again for $USER."
+        echo "To remove it for new users too: sudo rm $system"
+      fi
+      EOF
+      chmod 0755 $T/usr/local/bin/setup-first-login
+
+      cat > $T/etc/xdg/autostart/setup.desktop <<'EOF'
+      [Desktop Entry]
+      Type=Application
+      Name=Laptop setup
+      Exec=xfce4-terminal --title=setup --hold -x /usr/local/bin/setup-first-login
+      X-GNOME-Autostart-enabled=true
+      EOF
