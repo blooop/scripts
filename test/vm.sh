@@ -171,12 +171,9 @@ wait_for() {
 vm_gone() { ! kill -0 "$QEMU_PID" 2>/dev/null; }
 serial_has() { grep -qa -- "$1" "$SERIAL"; }
 
-# screendump <png>: save the VM screen as PNG (QEMU writes PPM; stdlib converts it).
-screendump() {
-    local png=$1 ppm=${1%.png}.ppm
-    monitor "screendump $ppm"
-    sleep 1
-    python3 - "$ppm" "$png" <<'PY'
+# ppm_to_png <ppm> <png>: convert a P6 PPM to PNG with the stdlib.
+ppm_to_png() {
+    python3 - "$1" "$2" <<'PY'
 import struct, sys, zlib
 data = open(sys.argv[1], "rb").read()
 parts = data.split(maxsplit=4)
@@ -189,8 +186,19 @@ png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 
 png += chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
 open(sys.argv[2], "wb").write(png)
 PY
+}
+
+# screendump <png>: save the VM screen as PNG (QEMU writes PPM). A failure only warns.
+screendump() {
+    local png=$1 ppm=${1%.png}.ppm q
+    q=${ppm//\\/\\\\}
+    q=${q//\"/\\\"}
+    if monitor "screendump \"$q\"" && sleep 1 && ppm_to_png "$ppm" "$png"; then
+        say "screen saved: $png"
+    else
+        say "WARNING: no screenshot saved to $png"
+    fi
     rm -f "$ppm"
-    say "screen saved: $png"
 }
 
 # shutdown_vm: ACPI power-off, then a hard stop if the guest ignores it.
