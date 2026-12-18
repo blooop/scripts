@@ -495,12 +495,18 @@ cat >"$OL/home/projects/scripts/setup.sh" <<'EOF'
 if [ -t 0 ]; then in=tty; else in=$(readlink /proc/self/fd/0); fi
 echo "setup.sh ran: args=$* unattended=${SETUP_UNATTENDED:-} stdin=$in"
 EOF
-oneliner() { # oneliner <tty|notty> [VAR=value...]: run pages/setup, print rc, output and the git calls
+oneliner() { # oneliner <tty|pipe|notty> [VAR=value...]: run pages/setup, print rc, output and the git calls; pipe sends its first $PIPE_LINES lines (default all)
     local mode=$1
     shift
     : >"$OL/git.log"
-    local cmd=(env -u SETUP_UNATTENDED "HOME=$OL/home" "PATH=$OL/bin:$PATH" "$@" bash "$HERE/../pages/setup" apps)
-    if [[ $mode == tty ]]; then
+    local cmd=(env -u SETUP_UNATTENDED "HOME=$OL/home" "PATH=$OL/bin:$PATH" "$@")
+    if [[ $mode == pipe ]]; then
+        # shellcheck disable=SC2016 # $1 expands in the child bash
+        cmd+=(bash -c 'head -n "$2" "$1" | bash -s apps' _ "$HERE/../pages/setup" "${PIPE_LINES:-1000}")
+    else
+        cmd+=(bash "$HERE/../pages/setup" apps)
+    fi
+    if [[ $mode == tty || $mode == pipe ]]; then
         # script gives the command a new terminal; its output has CR LF.
         script -qec "$(printf '%q ' "${cmd[@]}")" /dev/null </dev/null 2>&1 | tr -d '\r'
     else
@@ -525,6 +531,13 @@ check "one-liner names no test-VM setting (pages/check.sh rejects it)" 0 \
 if command -v script >/dev/null; then
     check "one-liner, tty: setup.sh reads the terminal" \
         "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner tty | grep 'setup.sh ran')"
+    check "one-liner, tty, script on a pipe: setup.sh reads the terminal" \
+        "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner pipe | grep 'setup.sh ran')"
+    # shellcheck disable=SC2016 # a literal $dir in pages/setup
+    cut=$(($(grep -nF 'cd "$dir"' "$HERE/../pages/setup" | cut -d: -f1) - 1))
+    out=$(PIPE_LINES=$cut oneliner pipe)
+    check "one-liner, script cut off before its end: runs nothing" "0 git=0" \
+        "$(grep -c 'setup.sh ran' <<<"$out") $(tail -1 <<<"$out" | sed 's/.* //')"
 else
     echo "SKIP one-liner tty check: no script(1)"
 fi
