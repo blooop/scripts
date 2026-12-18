@@ -473,6 +473,7 @@ zt_parse_note() {
 ZT_NONE="(none)"
 
 # Fill ZT_IDS (and ZT_LABELS) from the note and a checklist, or ask for one ID.
+# Ticking no network is a valid answer: it returns 0 with ZT_IDS empty.
 zt_choose() {
     local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-}
     ZT_IDS=() ZT_LABELS=()
@@ -504,11 +505,14 @@ zt_choose() {
         [[ $id =~ ^[0-9a-fA-F]{16}$ ]] || { warn "not a network ID"; return 1; }
         ZT_IDS=("${id,,}")
     fi
-    ((${#ZT_IDS[@]}))
 }
 
 zt_join() {
     zt_choose || return 1
+    if ((!${#ZT_IDS[@]})); then
+        echo "No ZeroTier network ticked; nothing to install."
+        return 0
+    fi
     run_script install_zerotier.sh "${ZT_IDS[@]}" || return 1
     echo "Approve this machine in ZeroTier Central: https://my.zerotier.com/"
     sudo zerotier-cli info 2>/dev/null || true

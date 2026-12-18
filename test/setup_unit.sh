@@ -155,8 +155,21 @@ zt_choose
 check "zt first run ticks all" "home  on lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
 WT_OUT=""
 zt_choose
-check "zt none ticked fails" 1 "$?"
+check "zt none ticked: a valid answer with no IDs" "0|" "$?|${ZT_IDS[*]}"
 check "zt none ticked: stored apart from 'not asked'" "(none)" "${CH[zerotier]}"
+check "zt none ticked: step ok, nothing installed" "ok optional install_zerotier.sh|" "$(
+    : >"$T/calls"
+    STEPS=()
+    run_script() { echo "run_script $*" >>"$T/calls"; }
+    run_step optional install_zerotier.sh zt_join >/dev/null 2>&1
+    echo "${STEPS[*]}|$(cat "$T/calls")"
+)"
+check "zt checklist cancel fails" "fail optional install_zerotier.sh" "$(
+    STEPS=()
+    whiptail() { return 1; }
+    run_step optional install_zerotier.sh zt_join >/dev/null 2>&1
+    echo "${STEPS[*]}"
+)"
 save_choices
 load_choices
 check "zt none ticked: survives save and load" "(none)" "${CH[zerotier]:-}"
