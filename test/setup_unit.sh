@@ -298,11 +298,11 @@ check "repo_key: GitHub HTTPS and SSH are one repo" "yes yes no" "$(
     same_repo https://github.com/blooop/dotfiles https://github.com/someone/dotfiles || printf no
 )"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-mksrc() { # mksrc <dir> <label>: a repo whose install.sh records <label>; on branch "alt" it records ALT
+mksrc() { # mksrc <dir> <label>: a repo whose dotfiles installer records <label>; on branch "alt" it records ALT
     git init -q -b main "$1"
-    # shellcheck disable=SC2016 # $HOME expands when install.sh runs
+    # shellcheck disable=SC2016 # $HOME expands when the dotfiles installer runs
     printf 'echo %s >"$HOME/ran"\n' "$2" >"$1/install.sh"
-    git -C "$1" add install.sh && git -C "$1" commit -qm "$2"
+    git -C "$1" add -A && git -C "$1" commit -qm "$2"
     git -C "$1" checkout -qb alt
     # shellcheck disable=SC2016
     printf 'echo ALT >"$HOME/ran"\n' >"$1/install.sh"
@@ -347,9 +347,9 @@ D7=$T/dots-detached
 check "dotfiles: other repo, commit on a detached HEAD: kept, nothing moved" "rc=0 $T/srcA 0" \
     "$(PREP='git checkout -q --detach && git commit -q --allow-empty -m local' dots "$D7") $(git -C "$D7/chezmoi" config --get remote.origin.url) $(find "$D7" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
 D8=$T/dots-conflict
-# shellcheck disable=SC2016 # $HOME expands when install.sh runs
+# shellcheck disable=SC2016 # $HOME expands when the dotfiles installer runs
 check "dotfiles: same repo, ref blocked by a local edit: warns, stays on main" "rc=0 main EDIT 1" \
-    "$(PREP='echo "echo EDIT >\"\$HOME/ran\"" >install.sh' dots "$D8" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D8/chezmoi" branch --show-current) $(cat "$D8/home/ran") $(grep -c 'could not check out' "$D8/out")"
+    "$(PREP='echo "echo EDIT >\"\$HOME/ran\"" >"$PWD/install.sh"' dots "$D8" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D8/chezmoi" branch --show-current) $(cat "$D8/home/ran") $(grep -c 'could not check out' "$D8/out")"
 D9=$T/dots-noorigin
 check "dotfiles: clean clone with no origin: warns, moved aside, new clone" "rc=0 1 1 $T/srcB B" \
     "$(PREP='git remote rename origin up' dots "$D9") $(grep -c "from 'no origin'" "$D9/out") $(find "$D9" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(git -C "$D9/chezmoi" config --get remote.origin.url) $(cat "$D9/home/ran")"
