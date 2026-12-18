@@ -285,12 +285,16 @@ check "repo_key: GitHub HTTPS and SSH are one repo" "yes yes no" "$(
     same_repo https://github.com/blooop/dotfiles https://github.com/someone/dotfiles || printf no
 )"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
-mksrc() { # mksrc <dir> <label>: a repo whose install.sh records <label>, with branch "alt"
+mksrc() { # mksrc <dir> <label>: a repo whose install.sh records <label>; on branch "alt" it records ALT
     git init -q -b main "$1"
     # shellcheck disable=SC2016 # $HOME expands when install.sh runs
     printf 'echo %s >"$HOME/ran"\n' "$2" >"$1/install.sh"
     git -C "$1" add install.sh && git -C "$1" commit -qm "$2"
-    git -C "$1" branch alt
+    git -C "$1" checkout -qb alt
+    # shellcheck disable=SC2016
+    printf 'echo ALT >"$HOME/ran"\n' >"$1/install.sh"
+    git -C "$1" commit -qam ALT
+    git -C "$1" checkout -q main
 }
 mksrc "$T/srcA" A
 mksrc "$T/srcB" B
@@ -316,8 +320,8 @@ check "dotfiles: other repo, clean clone: old clone kept aside" "$T/srcA" \
 check "dotfiles: other repo, clean clone: warns" 1 "$(grep -c "moves the old clone to $D1/chezmoi.replaced-" "$D1/out")"
 D2=$T/dots-dirty
 check "dotfiles: other repo, local change: rc" "rc=0" "$(PREP='echo mine >local.txt' dots "$D2" DOTFILES_REF=alt)"
-check "dotfiles: other repo, local change: kept and used" "$T/srcA A mine" \
-    "$(git -C "$D2/chezmoi" config --get remote.origin.url) $(cat "$D2/home/ran") $(cat "$D2/chezmoi/local.txt")"
+check "dotfiles: other repo, local change: kept and used on its branch" "$T/srcA main A mine" \
+    "$(git -C "$D2/chezmoi" config --get remote.origin.url) $(git -C "$D2/chezmoi" branch --show-current) $(cat "$D2/home/ran") $(cat "$D2/chezmoi/local.txt")"
 check "dotfiles: other repo, local change: warns, nothing moved" "1 0" \
     "$(grep -c 'keeps it and uses it as it is' "$D2/out") $(find "$T/dots-dirty" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
 D3=$T/dots-commit
