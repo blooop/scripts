@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: scrcpy and adb (Android screen mirror)
 
 set -e
 
@@ -45,8 +46,8 @@ TEMP_DIR=$(mktemp -d)
 cd "$TEMP_DIR"
 wget -q --show-progress "$SCRCPY_URL"
 tar -xzf "scrcpy-linux-x86_64-${LATEST_VERSION}.tar.gz"
-rm -rf "$INSTALL_DIR"/*
-cp -r scrcpy-linux-x86_64-${LATEST_VERSION}/* "$INSTALL_DIR/"
+rm -rf "${INSTALL_DIR:?}"/*
+cp -r "scrcpy-linux-x86_64-${LATEST_VERSION}"/* "$INSTALL_DIR/"
 cd -
 rm -rf "$TEMP_DIR"
 
@@ -54,9 +55,11 @@ echo "scrcpy installed to $INSTALL_DIR"
 
 # Add to PATH if not already there
 if ! grep -q "$PLATFORM_TOOLS_DIR" "$HOME/.bashrc"; then
-    echo "" >> "$HOME/.bashrc"
-    echo "# Android platform-tools (ADB)" >> "$HOME/.bashrc"
-    echo "export PATH=\"\$PATH:\$HOME/.local/share/platform-tools\"" >> "$HOME/.bashrc"
+    {
+        echo ""
+        echo "# Android platform-tools (ADB)"
+        echo "export PATH=\"\$PATH:\$HOME/.local/share/platform-tools\""
+    } >> "$HOME/.bashrc"
     echo "Added platform-tools to PATH in ~/.bashrc"
 fi
 
@@ -81,11 +84,3 @@ echo "  2. Run: $WRAPPER_SCRIPT"
 echo "  3. Restart your terminal and run: scrcpy"
 echo ""
 echo "Make sure USB debugging is enabled on your Android device!"
-echo ""
-
-# Run scrcpy
-read -p "Do you want to run scrcpy now? (y/n) " -n 1 -r
-echo
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    "$WRAPPER_SCRIPT"
-fi

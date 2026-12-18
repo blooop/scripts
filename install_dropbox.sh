@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Dropbox
 # install_dropbox.sh
 # Script to install Dropbox on Ubuntu/Debian systems
 
@@ -22,7 +23,7 @@ else
 fi
 
 # Install the .deb package
-sudo dpkg -i "$DEB_FILE" || sudo apt-get install -f -y
+sudo DEBIAN_FRONTEND=noninteractive dpkg -i "$DEB_FILE" || sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y
 
 echo "Dropbox installation complete."
 

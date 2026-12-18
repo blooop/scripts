@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Steam
 
 # Script to install Steam on Ubuntu from the multiverse archive (steam-installer).
 # Safe to re-run: every step checks whether it is already done first.

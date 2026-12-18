@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Proton VPN
 # install_protonvpn.sh
 # Installs the Proton VPN desktop app from Proton's official apt repository.
 # The release .deb only holds the apt source and Proton's signing key, so it is
@@ -26,11 +27,11 @@ sudo dpkg -i "$tmp/$DEB"
 
 echo "Installing Proton VPN and tray icon support..."
 sudo apt-get update -qq
-pkgs="proton-vpn-gnome-desktop libayatana-appindicator3-1 gir1.2-ayatanaappindicator3-0.1"
+pkgs=(proton-vpn-gnome-desktop libayatana-appindicator3-1 gir1.2-ayatanaappindicator3-0.1)
 # GNOME Shell needs an extension to show tray icons; Xfce and KDE do not.
 if command -v gnome-shell > /dev/null; then
-    pkgs="$pkgs gnome-shell-extension-appindicator"
+    pkgs+=(gnome-shell-extension-appindicator)
 fi
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $pkgs > /dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${pkgs[@]}" > /dev/null
 
 echo "Proton VPN installed. Start \"Proton VPN\" from the app menu and log in."

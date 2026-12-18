@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Claude Desktop
 # Install Claude Desktop for Linux from Anthropic's APT repo.
 # Run as yourself: ~/projects/scripts/install_claude_desktop.sh (it asks for sudo).
 set -euo pipefail

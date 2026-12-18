@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Termius SSH client
 # install_termius.sh
 # Installs Termius from the official .deb.
 # Prefers the .deb over the snap, consistent with the rest of this repo.
