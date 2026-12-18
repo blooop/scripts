@@ -4,7 +4,7 @@
 #   bash test/setup_unit.sh
 
 # Stubs are called by setup.sh, and globals are read by it.
-# shellcheck disable=SC2034,SC2329
+# shellcheck disable=SC2034,SC2329,SC2030,SC2031
 # shellcheck source-path=SCRIPTDIR
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
