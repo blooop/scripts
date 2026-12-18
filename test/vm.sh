@@ -3,9 +3,10 @@
 #
 #   test/vm.sh install            empty disk -> autoinstall -> logged-in desktop -> snapshot
 #   test/vm.sh run [--script F]   back to the snapshot, boot, run setup.sh (or F), report
-#   test/vm.sh gui [--reset|--iso] open the VM in a window
-#   test/vm.sh gui --autoinstall F boot the installer with the autoinstall file F, on a
-#                                 disk of its own (interactive.qcow2)
+#   test/vm.sh gui [--reset]      open the VM in a window
+#   test/vm.sh gui --iso [F]      boot the installer ISO on a fresh disk of its own
+#                                 (interactive.qcow2); serve F for its URL page
+#   test/vm.sh gui --autoinstall F the same, with F as autoinstall on the kernel line
 #   test/vm.sh screen F.png       save the screen of the running VM
 #   test/vm.sh stop               stop the VM that this script started
 #
@@ -95,6 +96,7 @@ check_not_running() {
 QEMU_PID=
 HTTP_PID=
 BOOT_ARGS=()
+SEED_URL=
 
 cleanup() {
     [[ -n $HTTP_PID ]] && kill "$HTTP_PID" 2>/dev/null || true
@@ -288,6 +290,7 @@ serve_seed() {
     port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
     python3 -m http.server --bind 127.0.0.1 --directory "$seed" "$port" >"$STATE/seed-http.log" 2>&1 &
     HTTP_PID=$!
+    SEED_URL=http://10.0.2.2:$port/user-data
     local cmdline="autoinstall ds=nocloud-net;s=http://10.0.2.2:$port/ console=tty0 console=ttyS0,115200 ---"
     BOOT_ARGS=(-kernel "$STATE/boot/vmlinuz" -initrd "$STATE/boot/initrd" -append "$cmdline")
 }
@@ -418,7 +421,15 @@ cmd_gui() {
     local mode=disk file=
     case ${1:-} in
         --reset) mode=reset; shift ;;
-        --iso) mode=iso; shift ;;
+        --iso)
+            mode=iso
+            shift
+            if [[ -n ${1:-} && $1 != -* ]]; then
+                file=$1
+                [[ -f $file ]] || die "no such file: $file"
+                shift
+            fi
+            ;;
         --autoinstall)
             mode=autoinstall
             file=${2:-}
@@ -434,25 +445,29 @@ cmd_gui() {
     check_not_running
     local extra=() display=${SETUP_VM_DISPLAY:-gtk}
     case $mode in
-        iso)
-            [[ -f $ISO ]] || die "no ISO; run test/vm.sh install first (it downloads the ISO)"
-            [[ -f $DISK ]] || qemu-img create -q -f qcow2 "$DISK" "$DISK_SIZE"
-            [[ -f $VARS ]] || { cp "$OVMF_VARS" "$VARS"; chmod u+w "$VARS"; }
-            extra=(-cdrom "$ISO" -boot menu=on)
-            ;;
-        autoinstall)
-            # Install to a disk of its own, so the snapshot disk of `install` stays.
+        iso | autoinstall)
+            # Install to a fresh disk of its own, so the snapshot disk of `install` stays.
             [[ -f $ISO ]] || die "no ISO; run test/vm.sh install first (it downloads the ISO)"
             DISK=$STATE/interactive.qcow2
             VARS=$STATE/OVMF_VARS.interactive.fd
-            extract_boot
-            serve_seed "$file"
             rm -f "$DISK"
             qemu-img create -q -f qcow2 "$DISK" "$DISK_SIZE"
             cp "$OVMF_VARS" "$VARS"
             chmod u+w "$VARS"
-            say "installer with $file on $DISK; the VM stops when the installer reboots"
-            start_vm "$display" -no-reboot -cdrom "$ISO" "${BOOT_ARGS[@]}"
+            extra=(-cdrom "$ISO")
+            if [[ $mode == autoinstall ]]; then
+                # The kernel-argument route: the installer gets the file at boot.
+                extract_boot
+                serve_seed "$file"
+                extra+=("${BOOT_ARGS[@]}")
+                say "installer with $file on $DISK"
+            elif [[ -n $file ]]; then
+                # The URL route: type the URL in the installer's "automated" page.
+                serve_seed "$file"
+                say "installer on $DISK; in its autoinstall page, type: $SEED_URL"
+            fi
+            say "the VM stops when the installer reboots"
+            start_vm "$display" -no-reboot "${extra[@]}"
             wait "$QEMU_PID" || true
             QEMU_PID=
             return 0
