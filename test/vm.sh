@@ -377,6 +377,9 @@ cmd_stop() {
     rm -f "$PIDFILE"
 }
 
+# Stop here when a test sources this file to call its functions.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
 case ${1:-} in
     install) shift; cmd_install "$@" ;;
     run) shift; cmd_run "$@" ;;

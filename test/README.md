@@ -20,6 +20,8 @@ test/vm.sh stop              # stop a VM that this script started
 desktop. It saves a screenshot, powers off and takes the qcow2 snapshot
 `just-installed`. With KVM the whole command takes about 20 minutes.
 
+`bash test/vm_unit.sh` runs the unit checks for `vm.sh` in `test/unit/`. They need no VM.
+
 `run` exits 0 only when the setup script exits 0 and its summary has no failed core
 step.
 
