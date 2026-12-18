@@ -240,5 +240,29 @@ check "no GitHub login skips" "skip optional remote-ssh (no GitHub login)" "$(
     echo "${STEPS[*]}"
 )"
 
+# --- attended login phase, app phase and dotfiles clone URL (stubs log argv)
+calls() { # calls <function...>: run it in a subshell, print the logged calls
+    : >"$T/calls"
+    (
+        github_ssh_ok() { return 1; }
+        bw_unlock() { echo "bw_unlock $*" >>"$T/calls"; }
+        zt_join() { echo "zt_join $*" >>"$T/calls"; }
+        gdrive_login() { echo "gdrive_login $*" >>"$T/calls"; }
+        run_script() { echo "run_script $*" >>"$T/calls"; }
+        git() { echo "git $*" >>"$T/calls"; return 1; }
+        "$@"
+    ) >/dev/null 2>&1
+    cat "$T/calls"
+}
+UNATTENDED=0 MODE=apps RUN_ITEMS=(install_zerotier.sh login_x.sh)
+check "attended login: zerotier once, via zt_join" $'bw_unlock \nzt_join \nrun_script login_x.sh' "$(calls login_phase)"
+RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive)
+check "app phase skips login items and zerotier" "run_script b.sh" "$(calls app_phase)"
+CHEZMOI_SRC=$T/chezmoi GITHUB_OK=1
+check "dotfiles: SSH after a GitHub login" "git clone $DOTFILES_SSH_URL $CHEZMOI_SRC" "$(calls dotfiles)"
+check "dotfiles: a chosen ref clones HTTPS" "git clone --branch x $DOTFILES_URL $CHEZMOI_SRC" "$(DOTFILES_REF=x calls dotfiles)"
+check "dotfiles: a chosen repo is used as given" "git clone https://example.com/d $CHEZMOI_SRC" \
+    "$(SETUP_DOTFILES_REPO=https://example.com/d DOTFILES_URL=https://example.com/d calls dotfiles)"
+
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))
