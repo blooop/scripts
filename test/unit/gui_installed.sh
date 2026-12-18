@@ -26,6 +26,7 @@ check "file=$SETUP_VM_DIR/OVMF_VARS.interactive.fd" "--installed uses the instal
 nocheck '-cdrom|-kernel' "--installed boots no ISO"
 nocheck "file=$SETUP_VM_DIR/disk.qcow2" "--installed does not use the snapshot disk"
 nocheck 'qemu-img create' "--installed does not make a new disk"
+nocheck '-virtfs' "--installed shares no directories"
 if [[ $(cat "$SETUP_VM_DIR/interactive.qcow2") == installed-disk ]]; then pass "the installed disk is kept"; else fail "the installed disk changed"; fi
 if [[ $(cat "$SETUP_VM_DIR/OVMF_VARS.interactive.fd") == installed-vars ]]; then pass "the firmware variables are kept"; else fail "the firmware variables changed"; fi
 
