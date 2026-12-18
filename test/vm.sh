@@ -40,6 +40,13 @@ WAIT_STEP=${WAIT_STEP:-5}
 say() { echo "vm.sh: $*"; }
 die() { echo "vm.sh: ERROR: $*" >&2; exit 1; }
 
+for t in INSTALL BOOT RUN HOOK_START; do
+    v=${t}_TIMEOUT
+    [[ ${!v} =~ ^[1-9][0-9]*$ ]] \
+        || die "SETUP_VM_${t}_TIMEOUT='${!v}' is not a time; use whole seconds (5400), with no unit"
+done
+unset t v
+
 usage() {
     sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
@@ -74,17 +81,26 @@ check_host() {
         die "missing on the host: ${missing[*]}
   On Ubuntu: sudo apt install qemu-system-x86 qemu-utils ovmf xorriso python3 curl gpg"
     fi
-    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    local kvm=${KVM_DEV:-/dev/kvm}
+    if [[ -r $kvm && -w $kvm ]]; then
         ACCEL=(-accel kvm -cpu host)
     else
-        say "WARNING: /dev/kvm is not usable, falling back to TCG. Expect an install of hours."
+        say "WARNING: $kvm is not usable, falling back to TCG. Expect an install of hours.
+  Raise SETUP_VM_INSTALL_TIMEOUT (now ${INSTALL_TIMEOUT}s) and SETUP_VM_RUN_TIMEOUT (now ${RUN_TIMEOUT}s) to match."
         ACCEL=(-accel tcg -cpu max)
     fi
 }
 
 # vm_running <pid>: the pid is alive and is a VM of this script, not a reused pid.
+# Only that QEMU has $PIDFILE as a whole argv element (from `-pidfile $PIDFILE`);
+# a match on "setup-vm" would also take `tail -f ~/.cache/setup-vm/serial.log`.
 vm_running() {
-    kill -0 "$1" 2>/dev/null && grep -qa setup-vm "/proc/$1/cmdline"
+    local arg
+    kill -0 "$1" 2>/dev/null || return 1
+    while IFS= read -r -d '' arg; do
+        [[ $arg == "$PIDFILE" ]] && return 0
+    done 2>/dev/null <"/proc/$1/cmdline"
+    return 1
 }
 
 check_not_running() {
@@ -260,13 +276,14 @@ shutdown_vm() {
     QEMU_PID=
 }
 
-# has_snapshot: the disk has a snapshot whose tag is exactly $SNAP. The JSON
+# has_snapshot: the disk has a snapshot whose tag is exactly $SNAP, and its OVMF
+# vars copy $SNAP_VARS exists; a revert needs both. The JSON
 # from `qemu-img info` names each tag; a word match on the table would also
 # take "just-installed-old". No pipe into a reader that can stop early: under
 # pipefail that fails the writer with SIGPIPE (shellcheck SC2337).
 has_snapshot() {
     local info
-    [[ -f $DISK ]] || return 1
+    [[ -f $DISK && -f $SNAP_VARS ]] || return 1
     info=$(qemu-img info --output=json "$DISK" 2>/dev/null) || return 1
     python3 -c '
 import json, sys

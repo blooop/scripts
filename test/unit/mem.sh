@@ -17,6 +17,8 @@ expect_mib 4096M 4096
 expect_mib 4096m 4096
 expect_mib 8g 8192
 expect_mib 8G 8192
+expect_mib 08G 8192
+expect_mib 010 10
 expect_exit 1 mem_mib abc
 expect_exit 1 mem_mib 1.5G
 expect_exit 1 mem_mib ""

@@ -7,7 +7,7 @@ set +e
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 mkdir -p "$STATE"
-coproc VMP { exec bash -c 'echo ready; read -r _' setup-vm; }
+coproc VMP { exec bash -c 'echo ready; read -r _' qemu -name setup-vm -pidfile "$PIDFILE"; }
 vm=$VMP_PID
 read -r _ <&"${VMP[0]}"
 trap 'kill "$vm" 2>/dev/null' EXIT

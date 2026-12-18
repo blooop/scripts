@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# has_snapshot: true only for a snapshot whose tag is exactly $SNAP.
+# has_snapshot: true only for a snapshot whose tag is exactly $SNAP, with its
+# OVMF vars copy $SNAP_VARS beside it.
 # shellcheck source=test/vm.sh
 source "$VM_SH"
 set +e
@@ -8,13 +9,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 mkdir -p "$STATE" snapbin
 : > "$DISK"
+: > "$SNAP_VARS"
 
 # A qemu-img stub that answers `info --output=json` and `snapshot -l` from the
-# tags in $SNAP_TAGS. A long table (LONG=1) puts the tags first, so a reader
-# that stops at the first match breaks the pipe while the stub still writes.
+# tags in $SNAP_TAGS, then exits $QEMU_IMG_FAIL (default 0). A long table
+# (LONG=1) puts the tags first, so a reader that stops at the first match
+# breaks the pipe while the stub still writes.
 cat > snapbin/qemu-img <<'EOF'
 #!/usr/bin/env bash
-[[ ${QEMU_IMG_FAIL:-0} == 1 ]] && exit 1
 case "$1 $2" in
 "info --output=json")
     printf '{"format": "qcow2", "snapshots": ['
@@ -32,6 +34,7 @@ case "$1 $2" in
     ;;
 *) exit 2 ;;
 esac
+exit "${QEMU_IMG_FAIL:-0}"
 EOF
 chmod +x snapbin/qemu-img
 PATH=$PWD/snapbin:$PATH
@@ -45,6 +48,9 @@ expect_exit 1 snap "old-$SNAP"
 expect_exit 1 snap ""
 expect_exit 0 snap "$SNAP" 1
 QEMU_IMG_FAIL=1 expect_exit 1 snap "$SNAP"
+rm -f "$SNAP_VARS"
+expect_exit 1 snap "$SNAP"
+: > "$SNAP_VARS"
 rm -f "$DISK"
 expect_exit 1 snap "$SNAP"
 
