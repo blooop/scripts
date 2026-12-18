@@ -103,5 +103,51 @@ else
     fail "build.sh failed with no clear message: $out"
 fi
 
+# The first-login hook in the interactive file tells "no network" from "the
+# site gave an error". The hook text is cut from the YAML and run with stub
+# wget and nm-online; stdin is empty, so the retry prompt ends the hook.
+hook=$TMP/hook
+awk '/cat > \$T\/usr\/local\/bin\/setup-first-login <</ {on = 1; next}
+     on && /^      EOF$/ {exit}
+     on {sub(/^      /, ""); print}' "$REPO/autoinstall/xubuntu-26.04.yaml" > "$hook"
+mkdir -p "$TMP/hookbin" "$TMP/hookhome"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/hookbin/nm-online"
+cat > "$TMP/hookbin/wget" <<'EOF'
+#!/bin/sh
+# wget -qO <file> <url>: write $WGET_BODY to <file>, exit $WGET_RC.
+printf '%s' "${WGET_BODY:-}" > "$2"
+exit "${WGET_RC:-0}"
+EOF
+chmod +x "$TMP/hookbin/"*
+# hook_case <label> <wget rc> <body> <regex>: the hook's output matches.
+hook_case() {
+    local out rc=0
+    out=$(HOME=$TMP/hookhome PATH=$TMP/hookbin:$PATH WGET_RC=$2 WGET_BODY=$3 bash "$hook" </dev/null 2>&1) || rc=$?
+    if grep -qE "$4" <<<"$out"; then pass "hook: $1"; else fail "hook: $1: no /$4/ in: $out"; fi
+    if [[ $2 != 0 || -z $3 ]]; then
+        if ((rc == 1)) && grep -q 'runs again at the next login' <<<"$out"; then
+            pass "hook: $1: stops and keeps the retry at the next login"
+        else
+            fail "hook: $1: rc=$rc, want 1 with the next-login note: $out"
+        fi
+    fi
+}
+if [[ -s $hook ]]; then
+    hook_case "no network" 4 "" '^No network\. Connect to the network'
+    hook_case "site error" 8 "" 'network works, but the site gave an error'
+    hook_case "empty page" 0 "" 'network works, but the site gave an error'
+    hook_case "TLS failure" 5 "" 'secure connection failed'
+    out=$(HOME=$TMP/hookhome PATH=$TMP/hookbin:$PATH WGET_RC=8 bash "$hook" </dev/null 2>&1) || true
+    if grep -q '^No network\|Connect to the network' <<<"$out"; then
+        fail "hook: a site error says to connect to the network"
+    else
+        pass "hook: a site error does not say to connect to the network"
+    fi
+    hook_case "a download runs the setup" 0 'echo setup-ran; exit 3' '^setup-ran$'
+    hook_case "a failed setup runs again at the next login" 0 'exit 3' 'Setup exited 3\. It runs again at the next login\.'
+else
+    fail "hook: could not cut the first-login hook out of the YAML"
+fi
+
 ((FAILS == 0)) || { echo "pages_unit.sh: $FAILS check(s) failed"; exit 1; }
 echo "pages_unit.sh: all checks passed"

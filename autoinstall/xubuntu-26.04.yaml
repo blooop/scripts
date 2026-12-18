@@ -43,9 +43,22 @@ autoinstall:
       script=$(mktemp)
       trap 'rm -f "$script"' EXIT
       command -v nm-online >/dev/null && nm-online -q -t 60
-      until wget -qO "$script" "$url" && [ -s "$script" ]; do
-        echo "Could not download $url."
-        echo "Connect to the network, then press Enter to try again (Ctrl+C stops)."
+      # wget exit status: 4 is a network failure (no link, no DNS); 8 is an
+      # error answer from the site (for example 404). An empty page is a site
+      # fault too. Ctrl+C stops; the hook stays, so it runs at the next login.
+      while :; do
+        w=0
+        wget -qO "$script" "$url" || w=$?
+        [ "$w" -eq 0 ] && [ -s "$script" ] && break
+        echo "Could not download $url (wget exit $w)."
+        case $w in
+          4) echo "No network. Connect to the network (Wi-Fi), then press Enter to try again." ;;
+          0|8) echo "The network works, but the site gave an error. The site can be down for a"
+             echo "short time: press Enter to try again, or try again later." ;;
+          5) echo "The secure connection failed. Check the date and time, then press Enter to try again." ;;
+          *) echo "Check the network, then press Enter to try again." ;;
+        esac
+        echo "Ctrl+C stops. Setup then runs again at the next login."
         read -r _ || exit 1
       done
       bash "$script"
