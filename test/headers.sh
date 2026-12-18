@@ -34,6 +34,20 @@ for f in *.sh; do
     [[ " ${expected_menu[*]} " == *" $f "* ]] || fail "$f: has a '# setup:' line but is not in the expected menu list"
 done
 
+expected_default_on=(install_apt.sh install_docker.sh install_vscode.sh)
+expected_stage_login=(install_zerotier.sh login_gcloud.sh)
+for f in *.sh; do
+    for pair in "setup-default: on:${expected_default_on[*]}" "setup-stage: login:${expected_stage_login[*]}"; do
+        header=${pair%:*}
+        if [[ " ${pair##*:} " == *" $f "* ]]; then
+            grep -qxF "# $header" "$f" || fail "$f: expected '# $header'"
+        elif grep -qE "^# ${header%%:*}:" "$f"; then
+            fail "$f: has a '# ${header%%:*}:' line but should not"
+        fi
+    done
+done
+pass "checked setup-default and setup-stage values"
+
 for f in *.sh; do
     if bad=$(head -n 10 "$f" | grep -inE '^#[[:space:]]*setup([[:space:]]*-[[:space:]]*(default|stage))?[[:space:]]*(:|$|[[:space:]])' |
         grep -vE '^[0-9]+:# setup(-default|-stage)?: '); then
