@@ -136,9 +136,10 @@ mkdir -p "$sys"
 for cmd in bash basename chmod cp mktemp rm; do
     ln -s "$(command -v "$cmd")" "$sys/$cmd"
 done
-# sudo runs its command, after it exports any leading VAR=value words.
-cat > "$stubs/sudo" <<'EOF_SUDO'
-#!/bin/bash
+# sudo logs its arguments, then runs its command, after it exports any
+# leading VAR=value words.
+printf '#!/bin/bash\necho "sudo $*" >> "%s"\n' "$log" > "$stubs/sudo"
+cat >> "$stubs/sudo" <<'EOF_SUDO'
 while [[ $# -gt 0 && $1 =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
     export "$1"
     shift
@@ -180,6 +181,11 @@ else
         "zerotier-cli join ${good2,,}"
         "zerotier-cli set ${good2,,} allowDNS=1"
         "systemctl enable --now zerotier-systemd-manager.timer"
+        "sudo zerotier-cli join $good1"
+        "sudo zerotier-cli set $good1 allowDNS=1"
+        "sudo zerotier-cli join ${good2,,}"
+        "sudo zerotier-cli set ${good2,,} allowDNS=1"
+        "sudo systemctl enable --now zerotier-systemd-manager.timer"
     )
     ok=1
     for w in "${want[@]}"; do
