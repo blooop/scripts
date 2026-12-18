@@ -78,8 +78,15 @@ check_host() {
 }
 
 # vm_running <pid>: the pid is alive and is a VM of this script, not a reused pid.
+# Only that QEMU has $PIDFILE as a whole argv element (from `-pidfile $PIDFILE`);
+# a match on "setup-vm" would also take `tail -f ~/.cache/setup-vm/serial.log`.
 vm_running() {
-    kill -0 "$1" 2>/dev/null && grep -qa setup-vm "/proc/$1/cmdline"
+    local arg
+    kill -0 "$1" 2>/dev/null || return 1
+    while IFS= read -r -d '' arg; do
+        [[ $arg == "$PIDFILE" ]] && return 0
+    done 2>/dev/null <"/proc/$1/cmdline"
+    return 1
 }
 
 check_not_running() {
