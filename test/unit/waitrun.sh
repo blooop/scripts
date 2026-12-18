@@ -31,6 +31,14 @@ reset "SETUP-VM: desktop reached user=tester" "SETUP-VM: setup start entry=x" "S
 expect_exit 5 wait_run 30
 expect_out 'wrote no exit-status' wait_run 30
 
+# The exit marker can come before 9p shows the status file: one grace step.
+status_in_grace() {
+    sleep() { echo 0 > "$RUN_DIR/exit-status"; }
+    wait_run 30
+}
+reset "SETUP-VM: desktop reached user=tester" "SETUP-VM: setup start entry=x" "SETUP-VM: setup exit=0"
+expect_exit 0 status_in_grace
+
 # A run that started and has not ended yet only stops on the timeout.
 reset "SETUP-VM: desktop reached user=tester" "SETUP-VM: setup start entry=x"
 expect_exit 124 wait_run 2
