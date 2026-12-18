@@ -513,7 +513,7 @@ login_phase() {
 # host-key or password question fail at once, so it cannot hang the run.
 dotfiles() {
     local url=$DOTFILES_URL
-    # The dotfiles' install.sh pulls and applies this clone, so it stays a real
+    # The dotfiles installer pulls and applies this clone, so it stays a real
     # git checkout. A chosen repo or branch is cloned over HTTPS, as given.
     if [[ ! -d $CHEZMOI_SRC/.git ]]; then
         ((GITHUB_OK)) && [[ -z ${SETUP_DOTFILES_REPO:-}$DOTFILES_REF ]] && url=$DOTFILES_SSH_URL
