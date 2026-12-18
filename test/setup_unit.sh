@@ -174,6 +174,16 @@ bw_field "zerotier networks" 2 notes >/dev/null 2>&1
 check "bw: zerotier note must be a secure note" 1 "$?"
 unset BW_JSON
 
+# --- profile: SETUP_PROFILE beats the saved choice; a bad one fails the step
+check "profile: env beats saved" "shared|shared" \
+    "$(UNATTENDED=1 CH[profile]=personal SETUP_PROFILE=shared; choose_profile >/dev/null; echo "$PROFILE|${CH[profile]}")"
+check "profile: saved when env unset" personal \
+    "$(UNATTENDED=1 CH[profile]=personal; unset SETUP_PROFILE; choose_profile >/dev/null; echo "$PROFILE")"
+check "profile: default personal" personal \
+    "$(UNATTENDED=1; unset 'CH[profile]' SETUP_PROFILE; choose_profile >/dev/null; echo "$PROFILE")"
+check "profile: bad value fails, not saved" "1|personal" \
+    "$(UNATTENDED=1 CH[profile]=personal SETUP_PROFILE="personal shared"; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}")"
+
 # --- summary file and exit status
 (
     STEPS=() SETUP_SUMMARY_FILE=$T/summary

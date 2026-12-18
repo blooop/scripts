@@ -16,7 +16,8 @@
 #   SETUP_UNATTENDED=1    take the saved or default answers, ask nothing, and skip
 #                         the Chrome sign-in, Bitwarden and every login
 #   SETUP_SUMMARY_FILE    also write one line per step here: <ok|fail|skip> <core|optional> <name>
-#   SETUP_PROFILE         chezmoi profile when no question is asked (default: personal)
+#   SETUP_PROFILE         chezmoi profile; beats the saved choice, and is the default
+#                         answer when asked (default: the saved choice, else personal)
 #   SETUP_DOTFILES_REPO   dotfiles repo to clone (default: https://github.com/blooop/dotfiles)
 #   SETUP_DOTFILES_REF    dotfiles branch to use (default: the repo's default branch)
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
@@ -227,7 +228,12 @@ plan_items() {
 planned() { in_list "$1" "${RUN_ITEMS[*]}"; }
 
 choose_profile() {
-    local def=${CH[profile]:-${SETUP_PROFILE:-personal}} args=() p
+    local def=${SETUP_PROFILE:-${CH[profile]:-personal}} args=() p ok=0
+    for p in "${PROFILES[@]}"; do [[ $p == "$def" ]] && ok=1; done
+    if ((!ok)); then
+        echo "Unknown profile '$def'; choose one of: ${PROFILES[*]}" >&2
+        return 1
+    fi
     if attended; then
         for p in "${PROFILES[@]}"; do
             args+=("$p" "" "$([[ $p == "$def" ]] && echo on || echo off)")
