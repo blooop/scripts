@@ -172,7 +172,7 @@ parse_headers() {
     ITEMS=() DESC=() DEF=() STAGE=()
     for f in "$SETUP_DIR"/*.sh; do
         name=${f##*/}
-        # setup.sh is this file; Chrome is a core step, not a menu item.
+        # setup.sh is this file; Chrome is its own step, not a menu item.
         [[ $name == setup.sh || $name == install_chrome.sh ]] && continue
         desc="" def=off stage=""
         while IFS= read -r line; do
@@ -349,7 +349,7 @@ install_chrome() {
     tmp=$(mktemp -d)
     (cd "$tmp" && bash "$SETUP_DIR/install_chrome.sh") || rc=$?
     rm -rf "$tmp"
-    # `dpkg -i` does not pull in dependencies; apt fixes that here.
+    # An install_chrome.sh that uses `dpkg -i` leaves dependencies out; apt fixes that here.
     sudo apt-get install -f -y
     command -v google-chrome >/dev/null && return 0
     ((rc)) && return "$rc"
