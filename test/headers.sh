@@ -114,7 +114,11 @@ elif [ -s "$log" ]; then fail "zerotier: no argument still ran: $(cat "$log")"
 else pass "zerotier: no argument fails with usage"; fi
 
 for bad in 0123 0123456789abcdeg 0123456789abcdef0 "" "0123456789abcde f"; do
-    if run_zt "$good1" "$bad"; then fail "zerotier: accepts bad ID '$bad'"
+    run_zt "$good1" "$bad"
+    rc=$?
+    if [ "$rc" -ne 2 ]; then fail "zerotier: bad ID '$bad' exits $rc, not 2"
+    elif ! grep -qxF "Not a ZeroTier network ID: '$bad'" "$tmp/out"; then
+        fail "zerotier: bad ID '$bad' does not say why: $(cat "$tmp/out")"
     elif [ -s "$log" ]; then fail "zerotier: bad ID '$bad' still ran: $(cat "$log")"
     else pass "zerotier: rejects bad ID '$bad' before any change"; fi
 done
