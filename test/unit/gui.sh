@@ -4,7 +4,8 @@ set -uo pipefail
 # shellcheck source=test/unit/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-export SETUP_VM_MEM=1G
+export SETUP_VM_MEM=1G MEMINFO=$UNIT_TMP/meminfo.gui
+printf 'MemTotal: 67108864 kB\nMemAvailable: 67108864 kB\n' > "$MEMINFO"
 mkdir -p "$SETUP_VM_DIR/run"
 : > "$SETUP_VM_DIR/disk.qcow2"
 date -Is > "$SETUP_VM_DIR/run/request"
