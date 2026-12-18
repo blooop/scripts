@@ -29,6 +29,8 @@ CPUS=${SETUP_VM_CPUS:-4}
 INSTALL_TIMEOUT=${SETUP_VM_INSTALL_TIMEOUT:-5400}
 BOOT_TIMEOUT=${SETUP_VM_BOOT_TIMEOUT:-600}
 RUN_TIMEOUT=${SETUP_VM_RUN_TIMEOUT:-3600}
+HOOK_START_TIMEOUT=${SETUP_VM_HOOK_START_TIMEOUT:-120}
+WAIT_STEP=${WAIT_STEP:-5}
 
 say() { echo "vm.sh: $*"; }
 die() { echo "vm.sh: ERROR: $*" >&2; exit 1; }
@@ -170,6 +172,39 @@ wait_for() {
 
 vm_gone() { ! kill -0 "$QEMU_PID" 2>/dev/null; }
 serial_has() { grep -qa -- "$1" "$SERIAL"; }
+
+# wait_run <timeout s>: wait for the hook to write $RUN_DIR/exit-status. Stop early
+# when the hook cannot write it: it reached the desktop and started no run in
+# HOOK_START_TIMEOUT s (for example the run dir was not mounted), or it wrote its
+# exit marker to the console and no status file.
+# Returns 0 when done, 3 when the VM ended, 4 when no run started, 5 when the
+# exit marker came without a status, 124 on timeout.
+wait_run() {
+    local timeout=$1 start=$SECONDS desktop=
+    say "waiting for: setup run finished (up to ${timeout}s)"
+    while ((SECONDS - start < timeout)); do
+        if [[ -s $RUN_DIR/exit-status ]]; then
+            say "reached: setup run finished after $((SECONDS - start))s"
+            return 0
+        fi
+        kill -0 "$QEMU_PID" 2>/dev/null || return 3
+        if [[ -z $desktop ]] && serial_has "SETUP-VM: desktop reached"; then desktop=$SECONDS; fi
+        if [[ -n $desktop ]] && ! serial_has "SETUP-VM: setup start" &&
+            ((SECONDS - desktop >= HOOK_START_TIMEOUT)); then
+            say "the hook reached the desktop but started no run in ${HOOK_START_TIMEOUT}s"
+            return 4
+        fi
+        if serial_has "SETUP-VM: setup exit="; then
+            # The hook writes the status file before the marker; allow one step for 9p.
+            sleep "$WAIT_STEP"
+            [[ -s $RUN_DIR/exit-status ]] && continue
+            say "the hook reported its exit but wrote no exit-status"
+            return 5
+        fi
+        sleep "$WAIT_STEP"
+    done
+    return 124
+}
 
 # ppm_to_png <ppm> <png>: convert a P6 PPM to PNG with the stdlib.
 ppm_to_png() {
@@ -322,8 +357,9 @@ cmd_run() {
         -virtfs local,path="$REPO",mount_tag=scripts,security_model=none,readonly=on \
         -virtfs local,path="$RUN_DIR",mount_tag=setup_run,security_model=none
     local rc=0
-    wait_for "$RUN_TIMEOUT" "setup run finished" test -s "$RUN_DIR/exit-status" || rc=$?
-    if ((rc == 0)); then
+    wait_run "$RUN_TIMEOUT" || rc=$?
+    # The screen helps on a stall too, so save it whenever the VM still runs.
+    if ! vm_gone; then
         sleep 3
         screendump "$RUN_DIR/screen.png"
     fi

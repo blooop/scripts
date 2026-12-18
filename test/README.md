@@ -38,6 +38,7 @@ Nothing goes in the repo.
 | `SETUP_VM_INSTALL_TIMEOUT` | `5400` s |
 | `SETUP_VM_BOOT_TIMEOUT` | `600` s |
 | `SETUP_VM_RUN_TIMEOUT` | `3600` s |
+| `SETUP_VM_HOOK_START_TIMEOUT` | `120` s from the desktop to the start of the run |
 | `SETUP_VM_SCRIPT` | none, same as `--script` |
 
 ## Host packages
@@ -105,6 +106,11 @@ runs `/usr/local/bin/setup-vm-hook`. The hook does these steps:
 - Each line in `summary` is a step line in the form above, or is blank.
 - `summary` has at least one step line.
 - No step line starts with `fail core`.
+
+`run` stops before `SETUP_VM_RUN_TIMEOUT` when the hook cannot finish: when the
+hook reached the desktop and started no run in `SETUP_VM_HOOK_START_TIMEOUT`, or
+when it wrote `setup exit=` to the console and no `exit-status`. `run` saves
+`screen.png` in these cases too.
 
 On the host, the results are in `~/.cache/setup-vm/run/`: `exit-status`, `summary`,
 `output.log`, `state/`, `serial.log` and `screen.png`.
