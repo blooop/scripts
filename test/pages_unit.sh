@@ -32,6 +32,12 @@ fi
 # new_site <name>: a copy of the good site, at $TMP/<name>.
 new_site() { cp -a "$good" "$TMP/$1"; echo "$TMP/$1"; }
 
+if out=$("$REPO/pages/check.sh" "$good/" 2>&1); then
+    pass "check accepts the good site given as SITEDIR/"
+else
+    fail "check rejected the good site given as SITEDIR/: $out"
+fi
+
 s=$(new_site vm-extra); cp "$REPO/autoinstall/xubuntu-26.04-vm.yaml" "$s/vm.yaml"
 rejects "the VM file under another name" "$s"
 

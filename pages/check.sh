@@ -16,6 +16,7 @@ ALLOWED=(ai setup)
 VM_MARKERS='TEST VM ONLY|setup-vm|NOPASSWD|SETUP_UNATTENDED|autologin-user'
 
 site=${1:?usage: pages/check.sh SITEDIR}
+while [[ $site == */ && $site != / ]]; do site=${site%/}; done
 [[ -d $site ]] || { echo "pages/check.sh: FAIL: no directory $site" >&2; exit 1; }
 fails=0
 bad() { echo "pages/check.sh: FAIL: $*" >&2; fails=$((fails + 1)); }
