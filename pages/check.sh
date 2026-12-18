@@ -28,13 +28,14 @@ allowed() {
 while IFS= read -r -d '' f; do
     rel=${f#"$site"/}
     allowed "$rel" || bad "not in the allow-list: $rel"
+    [[ -f $f ]] || continue
     if [[ -f $VM_FILE ]] && cmp -s "$f" "$VM_FILE"; then
         bad "$rel is the test-VM autoinstall file"
     fi
     if grep -qaE "$VM_MARKERS" "$f"; then
         bad "$rel holds test-VM text: $(grep -aoE "$VM_MARKERS" "$f" | sort -u | tr '\n' ' ')"
     fi
-done < <(find "$site" -mindepth 1 \( -type f -o -type l -o -type d \) -print0)
+done < <(find "$site" -mindepth 1 -print0)
 
 for name in "${ALLOWED[@]}"; do
     [[ -f $site/$name ]] || bad "missing: $name"

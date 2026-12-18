@@ -47,6 +47,9 @@ rejects "a file not in the allow-list" "$s"
 s=$(new_site space-name); echo hi > "$s/ai setup"
 rejects "a file named 'ai setup'" "$s"
 
+s=$(new_site fifo); mkfifo "$s/x"
+rejects "a FIFO" "$s"
+
 s=$(new_site subdir); mkdir -p "$s/autoinstall"; cp "$good/ai" "$s/autoinstall/x.yaml"
 rejects "a sub-directory" "$s"
 
