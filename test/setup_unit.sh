@@ -366,6 +366,9 @@ check "dotfiles: same repo, ref blocked by a local edit: warns, stays on main" "
 D9=$T/dots-noorigin
 check "dotfiles: clean clone with no origin: warns, moved aside, new clone" "rc=0 1 1 $T/srcB B" \
     "$(PREP='git remote rename origin up' dots "$D9") $(grep -c "from 'no origin'" "$D9/out") $(find "$D9" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(git -C "$D9/chezmoi" config --get remote.origin.url) $(cat "$D9/home/ran")"
+D10=$T/dots-nogit
+check "dotfiles: folder with no .git: moved aside, new clone" "rc=0 mine $T/srcB B" \
+    "$(PREP='rm -rf .git && echo mine >local.txt' dots "$D10") $(cat "$D10"/chezmoi.replaced-*/local.txt) $(git -C "$D10/chezmoi" config --get remote.origin.url) $(cat "$D10/home/ran")"
 D6=$T/dots-badurl
 check "dotfiles: other repo, clone fails: old clone back in place" "rc=1 $T/srcA 0 1" \
     "$(dots "$D6" DOTFILES_URL="$T/nosuch" SETUP_DOTFILES_REPO="$T/nosuch") $(git -C "$D6/chezmoi" config --get remote.origin.url) $(find "$D6" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c 'moves the old clone back' "$D6/out")"

@@ -611,12 +611,20 @@ dotfiles_source() {
         warn "To use '$url': push or remove that work, then run setup.sh again."
         return 0
     fi
-    aside=$CHEZMOI_SRC.replaced-$(date +%Y%m%d-%H%M%S)
     warn "the dotfiles clone comes from '${have:-no origin}'; the requested source is '$url'."
-    warn "setup.sh moves the old clone to $aside and clones '$url'."
+    dotfiles_replace "$url" clone
+}
+
+# dotfiles_replace <url> <what>: move $CHEZMOI_SRC aside to
+# <dir>.replaced-<time> and clone <url> in its place. When the clone fails,
+# the old <what> moves back.
+dotfiles_replace() {
+    local url=$1 what=$2 aside
+    aside=$CHEZMOI_SRC.replaced-$(date +%Y%m%d-%H%M%S)
+    warn "setup.sh moves the old $what to $aside and clones '$url'."
     mv "$CHEZMOI_SRC" "$aside" || return 1
     GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC" && return 0
-    warn "could not clone '$url'; setup.sh moves the old clone back to $CHEZMOI_SRC."
+    warn "could not clone '$url'; setup.sh moves the old $what back to $CHEZMOI_SRC."
     rm -rf "$CHEZMOI_SRC"
     mv "$aside" "$CHEZMOI_SRC"
     return 1
@@ -635,9 +643,13 @@ dotfiles() {
     fi
     if [[ ! -d $CHEZMOI_SRC/.git ]]; then
         ((GITHUB_OK)) && [[ -z ${SETUP_DOTFILES_REPO:-}$DOTFILES_REF ]] && url=$DOTFILES_SSH_URL
-        rm -rf "$CHEZMOI_SRC"
-        GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC" ||
-            return 1
+        if [[ -e $CHEZMOI_SRC || -L $CHEZMOI_SRC ]]; then
+            warn "$CHEZMOI_SRC is there but is not a git clone."
+            dotfiles_replace "$url" folder || return 1
+        else
+            GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC" ||
+                return 1
+        fi
     elif [[ -n $DOTFILES_REF && $DOTFILES_KEPT == 0 ]]; then
         GIT_TERMINAL_PROMPT=0 git -C "$CHEZMOI_SRC" fetch origin "$DOTFILES_REF" || return 1
         # A checkout never drops work: git refuses when a local change is in the way.
