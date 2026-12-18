@@ -174,11 +174,13 @@ serial_has() { grep -qa -- "$1" "$SERIAL"; }
 # ppm_to_png <ppm> <png>: convert a P6 PPM to PNG with the stdlib.
 ppm_to_png() {
     python3 - "$1" "$2" <<'PY'
-import struct, sys, zlib
+import re, struct, sys, zlib
 data = open(sys.argv[1], "rb").read()
-parts = data.split(maxsplit=4)
-assert parts[0] == b"P6", "not a P6 PPM"
-w, h, pix = int(parts[1]), int(parts[2]), parts[4]
+m = re.match(rb"P6\s+(\d+)\s+(\d+)\s+(\d+)\s", data)
+assert m, "not a P6 PPM"
+w, h, maxval, pix = int(m[1]), int(m[2]), int(m[3]), data[m.end():]
+assert maxval == 255, f"PPM maxval {maxval}, want 255"
+assert len(pix) >= w * h * 3, "PPM pixel data is short"
 raw = b"".join(b"\0" + pix[y * w * 3:(y + 1) * w * 3] for y in range(h))
 def chunk(t, d):
     return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))

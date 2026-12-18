@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # screendump <png>: a failed screenshot warns; it does not stop `vm.sh run`.
+# ppm_to_png <ppm> <png>: pixel bytes that are whitespace stay pixel bytes.
 # shellcheck source=test/vm.sh
 source "$VM_SH"
 set +e
@@ -26,5 +27,28 @@ hmp_of() {
 }
 mkdir -p "$d/a b"
 expect_out "^screendump \"$d/a b/x.ppm\"\$" hmp_of "$d/a b/x.png"
+
+# ppm_rows <ppm> <png>: convert, then print the PNG pixel rows as hex, one per line.
+ppm_rows() {
+    ppm_to_png "$1" "$2" || return 1
+    python3 - "$2" <<'PY'
+import struct, sys, zlib
+data = open(sys.argv[1], "rb").read()
+w, h = struct.unpack(">II", data[16:24])
+i, idat = 8, b""
+while i < len(data):
+    n, = struct.unpack(">I", data[i:i + 4])
+    if data[i + 4:i + 8] == b"IDAT":
+        idat += data[i + 8:i + 8 + n]
+    i += n + 12
+raw = zlib.decompress(idat)
+for y in range(h):
+    print(raw[y * (w * 3 + 1) + 1:(y + 1) * (w * 3 + 1)].hex())
+PY
+}
+# A 2x2 PPM whose first pixel bytes are whitespace: 0x0a 0x20 0x09.
+printf 'P6\n2 2\n255\n\n \t\x01\x02\x03\x04\x05\x06\x07\x08\x09' > "$d/ws.ppm"
+expect_out '^0a2009010203$' ppm_rows "$d/ws.ppm" "$d/ws.png"
+expect_out '^040506070809$' ppm_rows "$d/ws.ppm" "$d/ws.png"
 
 finish
