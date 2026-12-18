@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# test/pages_unit.sh — checks that pages/check.sh stops a site that holds the
+# test-VM autoinstall file, an extra file, or an autoinstall file that asks no
+# question. It needs pages/setup (from the setup.sh change) to build the site.
+set -euo pipefail
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+FAILS=0
+pass() { echo "PASS: $1"; }
+fail() { echo "FAIL: $1"; FAILS=$((FAILS + 1)); }
+
+# rejects <label> <site>: pages/check.sh exits non-zero on the site.
+rejects() {
+    if "$REPO/pages/check.sh" "$2" >/dev/null 2>&1; then fail "check passed $1"; else pass "check rejects $1"; fi
+}
+
+good=$TMP/good
+if "$REPO/pages/build.sh" "$good" >/dev/null; then
+    pass "build.sh builds a site that passes the check"
+else
+    fail "build.sh failed"
+    exit 1
+fi
+if [[ $(cd "$good" && find . -mindepth 1 | sort | tr '\n' ' ') == "./ai ./setup " ]]; then
+    pass "the site holds only ai and setup"
+else
+    fail "the site holds: $(cd "$good" && find . -mindepth 1)"
+fi
+
+# new_site <name>: a copy of the good site, at $TMP/<name>.
+new_site() { cp -a "$good" "$TMP/$1"; echo "$TMP/$1"; }
+
+s=$(new_site vm-extra); cp "$REPO/autoinstall/xubuntu-26.04-vm.yaml" "$s/vm.yaml"
+rejects "the VM file under another name" "$s"
+
+s=$(new_site vm-as-ai); cp "$REPO/autoinstall/xubuntu-26.04-vm.yaml" "$s/ai"
+rejects "the VM file served as ai" "$s"
+
+s=$(new_site vm-text); grep -v 'setup-vm\|TEST VM ONLY' "$REPO/autoinstall/xubuntu-26.04-vm.yaml" > "$s/ai"
+rejects "an ai that holds VM text (NOPASSWD, SETUP_UNATTENDED)" "$s"
+
+s=$(new_site extra); echo hi > "$s/index.html"
+rejects "a file not in the allow-list" "$s"
+
+s=$(new_site subdir); mkdir -p "$s/autoinstall"; cp "$good/ai" "$s/autoinstall/x.yaml"
+rejects "a sub-directory" "$s"
+
+s=$(new_site no-setup); rm "$s/setup"
+rejects "a site with no setup" "$s"
+
+s=$(new_site no-storage); sed -i '/^    - storage$/d' "$s/ai"
+rejects "an ai that does not ask about the disk" "$s"
+
+# build.sh fails clearly when pages/setup is missing.
+fake=$TMP/repo
+mkdir -p "$fake/pages" "$fake/autoinstall"
+cp "$REPO/pages/build.sh" "$REPO/pages/check.sh" "$fake/pages/"
+cp "$REPO/autoinstall/xubuntu-26.04.yaml" "$fake/autoinstall/"
+if out=$("$fake/pages/build.sh" "$TMP/fake-site" 2>&1); then
+    fail "build.sh passed with no pages/setup"
+elif grep -q 'missing: pages/setup' <<<"$out"; then
+    pass "build.sh names pages/setup when it is missing"
+else
+    fail "build.sh failed with no clear message: $out"
+fi
+
+((FAILS == 0)) || { echo "pages_unit.sh: $FAILS check(s) failed"; exit 1; }
+echo "pages_unit.sh: all checks passed"

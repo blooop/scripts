@@ -1,0 +1,57 @@
+# Publish the GitHub Pages site: only the interactive autoinstall file (/ai) and
+# the one-liner (/setup). pages/build.sh copies an allow-list into a clean
+# directory and pages/check.sh fails the build when anything else is in it.
+# Pull requests build and check the site; only a push to main deploys it.
+name: pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - autoinstall/**
+      - pages/**
+      - test/pages_unit.sh
+      - .github/workflows/pages.yml
+  pull_request:
+    paths:
+      - autoinstall/**
+      - pages/**
+      - test/pages_unit.sh
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the allow-list check
+        run: bash test/pages_unit.sh
+      - name: Build and check the site
+        run: pages/build.sh _site
+      - name: List the site
+        run: ls -la _site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
