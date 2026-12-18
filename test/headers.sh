@@ -102,6 +102,7 @@ cp "$stubs/zerotier-cli" "$tmp/zerotier-cli"
 # prints a script that puts the zerotier-cli stub on PATH.
 fetch_stub() {
     printf '#!/bin/bash\necho "%s $*" >> "%s"\n' "$1" "$log" > "$stubs/$1"
+    # shellcheck disable=SC2016  # ${!#} expands in the stub, not here.
     printf '[ "${!#}" = https://install.zerotier.com ] && echo "cp %s %s"\nexit 0\n' \
         "$tmp/zerotier-cli" "$stubs/zerotier-cli" >> "$stubs/$1"
     chmod +x "$stubs/$1"
@@ -211,11 +212,12 @@ else
 fi
 
 # Before the dotfiles exist there is no gcloud, but pixi can run it.
-pixi_stub='#!/bin/bash\necho "pixi $*"\n'
+pixi_stub='#!/bin/bash
+echo "pixi $*"'
 want_pixi="pixi exec --spec google-cloud-sdk gcloud auth login --update-adc"
 pixibin="$tmp/pixibin"
 mkdir -p "$pixibin"
-printf "$pixi_stub" > "$pixibin/pixi"
+printf '%s\n' "$pixi_stub" > "$pixibin/pixi"
 chmod +x "$pixibin/pixi"
 if out=$(HOME="$home" PATH="$pixibin" ./login_gcloud.sh 2>&1) && [ "$out" = "$want_pixi" ]; then
     pass "gcloud: no gcloud, pixi on PATH: runs gcloud with pixi exec"
@@ -225,7 +227,7 @@ fi
 
 pixihome="$tmp/pixihome"
 mkdir -p "$pixihome/.pixi/bin"
-printf "$pixi_stub" > "$pixihome/.pixi/bin/pixi"
+printf '%s\n' "$pixi_stub" > "$pixihome/.pixi/bin/pixi"
 chmod +x "$pixihome/.pixi/bin/pixi"
 if out=$(HOME="$pixihome" PATH="$nobin" ./login_gcloud.sh 2>&1) && [ "$out" = "$want_pixi" ]; then
     pass "gcloud: no gcloud, ~/.pixi/bin/pixi: runs gcloud with pixi exec"
