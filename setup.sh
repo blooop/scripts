@@ -467,6 +467,11 @@ zt_parse_note() {
     return 0
 }
 
+# The saved ZeroTier answer (choices key "zerotier"): no key or an empty value
+# means "not asked yet", so every network is ticked. ZT_NONE means the user
+# ticked none. It cannot be a label: zt_parse_note allows no parentheses.
+ZT_NONE="(none)"
+
 # Fill ZT_IDS (and ZT_LABELS) from the note and a checklist, or ask for one ID.
 zt_choose() {
     local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-}
@@ -491,7 +496,7 @@ zt_choose() {
             label=${line% *} id=${line#* }
             in_list "$label" "${picked//$'\n'/ }" && ZT_LABELS+=("$label") && ZT_IDS+=("$id")
         done
-        CH[zerotier]=${ZT_LABELS[*]}
+        CH[zerotier]=${ZT_LABELS[*]:-$ZT_NONE}
     else
         id=$(whiptail --title ZeroTier --inputbox \
             "No Bitwarden note '$BW_ZT_ITEM'. ZeroTier network ID (16 hex digits):" \

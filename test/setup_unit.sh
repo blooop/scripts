@@ -156,6 +156,18 @@ check "zt first run ticks all" "home  on lab  on" "$(sed 's/.*8 //' "$T/wt_args"
 WT_OUT=""
 zt_choose
 check "zt none ticked fails" 1 "$?"
+check "zt none ticked: stored apart from 'not asked'" "(none)" "${CH[zerotier]}"
+save_choices
+load_choices
+check "zt none ticked: survives save and load" "(none)" "${CH[zerotier]:-}"
+WT_OUT=$'home\n'
+zt_choose
+check "zt none ticked: next run ticks none" "home  off lab  off" "$(sed 's/.*8 //' "$T/wt_args")"
+printf 'zerotier=\n' >"$CHOICES_FILE"
+load_choices
+zt_choose
+check "zt old file with an empty answer: loads as 'not asked'" "home  on lab  on|home" \
+    "$(sed 's/.*8 //' "$T/wt_args")|${CH[zerotier]}"
 BW_NOTE="" WT_OUT=abcdefabcdefabcd
 zt_choose
 check "zt no note: asks for one id" "abcdefabcdefabcd" "${ZT_IDS[*]}"
