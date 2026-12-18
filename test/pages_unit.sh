@@ -118,6 +118,7 @@ awk '/cat > \$T\/usr\/local\/bin\/setup-first-login <</ {on = 1; next}
      on {sub(/^      /, ""); print}' "$REPO/autoinstall/xubuntu-26.04.yaml" > "$hook"
 mkdir -p "$TMP/hookbin" "$TMP/hookhome"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/hookbin/nm-online"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/hookbin/sudo"
 cat > "$TMP/hookbin/wget" <<'EOF'
 #!/bin/sh
 # wget -qO <file> <url>: write $WGET_BODY to <file>, exit $WGET_RC.
@@ -143,6 +144,7 @@ if [[ -s $hook ]]; then
     hook_case "site error" 8 "" 'network works, but the site gave an error'
     hook_case "empty page" 0 "" 'network works, but the site gave an error'
     hook_case "TLS failure" 5 "" 'secure connection failed'
+    hook_case "other wget failure" 1 "" '^Check the network, then press Enter'
     out=$(HOME=$TMP/hookhome PATH=$TMP/hookbin:$PATH WGET_RC=8 bash "$hook" </dev/null 2>&1) || true
     if grep -q '^No network\|Connect to the network' <<<"$out"; then
         fail "hook: a site error says to connect to the network"
@@ -151,6 +153,18 @@ if [[ -s $hook ]]; then
     fi
     hook_case "a download runs the setup" 0 'echo setup-ran; exit 3' '^setup-ran$'
     hook_case "a failed setup runs again at the next login" 0 'exit 3' 'Setup exited 3\. It runs again at the next login\.'
+    mkdir -p "$TMP/okhome"
+    out=$(HOME=$TMP/okhome USER=me PATH=$TMP/hookbin:$PATH WGET_RC=0 WGET_BODY='exit 0' bash "$hook" </dev/null 2>&1) || true
+    if grep -qx 'Hidden=true' "$TMP/okhome/.config/autostart/setup.desktop" 2>/dev/null; then
+        pass "hook: a setup that exits 0 hides the hook for this user"
+    else
+        fail "hook: a setup that exits 0 left no Hidden=true in ~/.config/autostart/setup.desktop: $out"
+    fi
+    if grep -q 'does not open again for me' <<<"$out"; then
+        pass "hook: with no cached sudo, it says the window does not open again for this user"
+    else
+        fail "hook: with no cached sudo, no 'does not open again for me' in: $out"
+    fi
 else
     fail "hook: could not cut the first-login hook out of the YAML"
 fi
