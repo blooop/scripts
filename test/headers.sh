@@ -19,6 +19,32 @@ pass() { echo "ok   $*"; }
 fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 # --- Menu headers -----------------------------------------------------------
+expected_menu=(
+    install_antigravity.sh install_apt.sh install_claude_desktop.sh install_cursor.sh
+    install_discord.sh install_docker.sh install_dropbox.sh install_filemanagers.sh
+    install_gemini.sh install_protonvpn.sh install_scrcpy.sh install_signal.sh
+    install_slack.sh install_spotify.sh install_steam.sh install_termius.sh
+    install_vscode.sh install_zed.sh install_zerotier.sh login_gcloud.sh
+)
+for f in "${expected_menu[@]}"; do
+    grep -qE '^# setup: ' "$f" 2>/dev/null || fail "$f: expected in the menu, but has no '# setup: ' line"
+done
+for f in *.sh; do
+    grep -qE '^# setup:' "$f" || continue
+    [[ " ${expected_menu[*]} " == *" $f "* ]] || fail "$f: has a '# setup:' line but is not in the expected menu list"
+done
+
+for f in *.sh; do
+    if bad=$(head -n 10 "$f" | grep -inE '^#[[:space:]]*setup([[:space:]]*-[[:space:]]*(default|stage))?[[:space:]]*(:|$|[[:space:]])' |
+        grep -vE '^[0-9]+:# setup(-default|-stage)?: '); then
+        fail "$f: malformed '# setup' header: $bad"
+    fi
+    for key in setup setup-default setup-stage; do
+        n=$(grep -cE "^# $key:" "$f")
+        [ "$n" -le 1 ] || fail "$f: $n '# $key:' lines"
+    done
+done
+
 menu=0
 for f in *.sh; do
     grep -qE '^# setup(-[a-z]+)?:' "$f" || continue
