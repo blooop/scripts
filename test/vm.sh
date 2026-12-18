@@ -75,8 +75,13 @@ check_host() {
     fi
 }
 
+# vm_running <pid>: the pid is alive and is a VM of this script, not a reused pid.
+vm_running() {
+    kill -0 "$1" 2>/dev/null && grep -qa setup-vm "/proc/$1/cmdline"
+}
+
 check_not_running() {
-    if [[ -f $PIDFILE ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+    if [[ -f $PIDFILE ]] && vm_running "$(cat "$PIDFILE")"; then
         die "a VM from this script already runs (pid $(cat "$PIDFILE")). Stop it: test/vm.sh stop"
     fi
 }
@@ -376,7 +381,7 @@ cmd_stop() {
     [[ -f $PIDFILE ]] || { say "no VM pidfile"; return 0; }
     local pid
     pid=$(cat "$PIDFILE")
-    if kill -0 "$pid" 2>/dev/null && grep -qa setup-vm "/proc/$pid/cmdline"; then
+    if vm_running "$pid"; then
         kill "$pid"
         say "stopped pid $pid"
     else
