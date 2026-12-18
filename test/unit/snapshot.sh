@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# has_snapshot: true only for a snapshot whose tag is exactly $SNAP.
+# has_snapshot: true only for a snapshot whose tag is exactly $SNAP, with its
+# OVMF vars copy $SNAP_VARS beside it.
 # shellcheck source=test/vm.sh
 source "$VM_SH"
 set +e
@@ -8,6 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 mkdir -p "$STATE" snapbin
 : > "$DISK"
+: > "$SNAP_VARS"
 
 # A qemu-img stub that answers `info --output=json` and `snapshot -l` from the
 # tags in $SNAP_TAGS. A long table (LONG=1) puts the tags first, so a reader
@@ -45,6 +47,9 @@ expect_exit 1 snap "old-$SNAP"
 expect_exit 1 snap ""
 expect_exit 0 snap "$SNAP" 1
 QEMU_IMG_FAIL=1 expect_exit 1 snap "$SNAP"
+rm -f "$SNAP_VARS"
+expect_exit 1 snap "$SNAP"
+: > "$SNAP_VARS"
 rm -f "$DISK"
 expect_exit 1 snap "$SNAP"
 
