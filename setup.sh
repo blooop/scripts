@@ -600,7 +600,11 @@ dotfiles_source() {
     warn "the dotfiles clone comes from '${have:-no origin}'; the requested source is '$url'."
     warn "setup.sh moves the old clone to $aside and clones '$url'."
     mv "$CHEZMOI_SRC" "$aside" || return 1
-    GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC"
+    GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC" && return 0
+    warn "could not clone '$url'; setup.sh moves the old clone back to $CHEZMOI_SRC."
+    rm -rf "$CHEZMOI_SRC"
+    mv "$aside" "$CHEZMOI_SRC"
+    return 1
 }
 
 dotfiles() {

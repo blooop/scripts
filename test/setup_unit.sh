@@ -326,6 +326,9 @@ check "dotfiles: other repo, unpushed commit: kept" "rc=0 $T/srcA" \
 D4=$T/dots-same
 check "dotfiles: same repo with a ref: checks out the ref, no move" "rc=0 alt 0" \
     "$(dots "$D4" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D4/chezmoi" branch --show-current) $(grep -c WARNING "$D4/out")"
+D6=$T/dots-badurl
+check "dotfiles: other repo, clone fails: old clone back in place" "rc=1 $T/srcA 0 1" \
+    "$(dots "$D6" DOTFILES_URL="$T/nosuch" SETUP_DOTFILES_REPO="$T/nosuch") $(git -C "$D6/chezmoi" config --get remote.origin.url) $(find "$D6" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c 'moves the old clone back' "$D6/out")"
 D5=$T/dots-norepo
 check "dotfiles: other repo, no repo chosen: clone kept and used, nothing moved" "rc=0 $T/srcA A 0 0" \
     "$(dots "$D5" 'unset SETUP_DOTFILES_REPO') $(git -C "$D5/chezmoi" config --get remote.origin.url) $(cat "$D5/home/ran") $(find "$D5" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c WARNING "$D5/out")"
