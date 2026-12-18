@@ -1,0 +1,597 @@
+#!/usr/bin/env bash
+# setup.sh: take a fresh Xubuntu 26.04 install to a working machine.
+#
+#   setup.sh        full run: questions first, then logins, dotfiles and apps
+#   setup.sh apps   show the menu only, and run the items that are newly ticked
+#
+# All questions come in the first minutes. After the logins the run needs no input.
+#
+# Menu items: every script in this directory with `# setup: <description>` in its
+# first 10 lines. `# setup-default: on` ticks it by default. `# setup-stage: login`
+# marks a script that needs the user and a browser; it runs in the login phase.
+# The menu also has one built-in item, "gdrive" (Google Drive mount with rclone).
+#
+# Environment:
+#   SETUP_UNATTENDED=1    take the saved or default answers, ask nothing, and skip
+#                         the Chrome sign-in, Bitwarden and every login
+#   SETUP_SUMMARY_FILE    also write one line per step here: <ok|fail|skip> <core|optional> <name>
+#   SETUP_PROFILE         chezmoi profile when no question is asked (default: personal)
+#   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
+#
+# Files: answers in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
+
+# $TTY is a terminal, so reading and writing it in one command is fine.
+# shellcheck disable=SC2094
+
+SETUP_DIR=${SETUP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+CHOICES_FILE=${CHOICES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/setup/choices}
+STATE_DIR=${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/setup}
+TTY=${SETUP_TTY:-/dev/tty}
+UNATTENDED=${SETUP_UNATTENDED:-0}
+REPO_SSH_URL=git@github.com:blooop/scripts.git
+DOTFILES_URL=${SETUP_DOTFILES_URL:-https://github.com/blooop/dotfiles}
+DOTFILES_SSH_URL=git@github.com:blooop/dotfiles.git
+CHEZMOI_SRC=$HOME/.local/share/chezmoi
+BW_DRIVE_ITEM="rclone gdrive oauth"
+BW_ZT_ITEM="zerotier networks"
+PROFILES=(personal shared)
+export PATH="$HOME/.pixi/bin:$PATH"
+
+declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=()
+declare -A DESC=() DEF=() STAGE=() TICK=() CH=()
+PROFILE="" SUDO_PID="" GITHUB_OK=0
+
+# Tools that the dotfiles pixi manifest provides. Before the dotfiles exist,
+# `pixi exec` runs them from a cache, so nothing installs them a second way.
+gh() { pixi exec gh "$@"; }
+rclone() { pixi exec rclone "$@"; }
+bw() { pixi exec --spec bitwarden-cli bw "$@"; }
+
+say() { printf '\n==> %s\n' "$*"; }
+warn() { printf 'WARNING: %s\n' "$*" >&2; }
+ontty() { "$@" <"$TTY" >"$TTY" 2>&1; }
+attended() { [[ $UNATTENDED != 1 ]]; }
+
+# --- steps and summary --------------------------------------------------------
+
+# step <ok|fail|skip> <core|optional> <name...>
+step() {
+    STEPS+=("$1 $2 ${*:3}")
+    printf '[%s] %s %s\n' "$1" "$2" "${*:3}"
+}
+
+# run_step <core|optional> <name> <command...>: run it, record ok or fail.
+# A core step that fails ends the run.
+run_step() {
+    local kind=$1 name=$2
+    shift 2
+    say "$name"
+    if "$@"; then
+        step ok "$kind" "$name"
+    else
+        step fail "$kind" "$name"
+        if [[ $kind == core ]]; then
+            warn "core step '$name' failed; the run stops here. Log: $LOG"
+            exit 1
+        fi
+        return 1
+    fi
+}
+
+finish() {
+    local rc=$? line status mark text="" failed=0
+    [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
+    for line in "${STEPS[@]}"; do
+        [[ $line == "fail core "* ]] && failed=1
+    done
+    ((failed && rc == 0)) && rc=1
+    if [[ -n ${SETUP_SUMMARY_FILE:-} ]]; then
+        printf '%s\n' "${STEPS[@]}" >"$SETUP_SUMMARY_FILE"
+    fi
+    printf '\nSummary (log: %s)\n' "${LOG:-none}"
+    for line in "${STEPS[@]}"; do
+        status=${line%% *}
+        case $status in ok) mark="✅" ;; skip) mark="⬜ skipped:" ;; *) mark="⬜ FAILED:" ;; esac
+        printf '  %s %s\n' "$mark" "${line#* * }"
+        [[ $status == fail ]] && text+="failed: ${line#* * }"$'\n'
+    done
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send "Setup finished (exit $rc)" "${text:-All steps ok or skipped.}" 2>/dev/null || true
+    fi
+    exit "$rc"
+}
+
+# --- choices file: key=value lines -------------------------------------------
+
+load_choices() {
+    local key val
+    CH=()
+    [[ -f $CHOICES_FILE ]] || return 0
+    while IFS='=' read -r key val; do
+        [[ $key =~ ^[a-z_]+$ ]] && CH[$key]=$val
+    done <"$CHOICES_FILE"
+}
+
+save_choices() {
+    local key
+    mkdir -p "$(dirname "$CHOICES_FILE")"
+    for key in $(printf '%s\n' "${!CH[@]}" | sort); do
+        printf '%s=%s\n' "$key" "${CH[$key]}"
+    done >"$CHOICES_FILE"
+}
+
+has_step() {
+    local s
+    for s in "${STEPS[@]}"; do [[ $s == "$1" ]] && return 0; done
+    return 1
+}
+
+# in_list <word> <space-separated list>
+in_list() { [[ " $2 " == *" $1 "* ]]; }
+
+# --- menu ---------------------------------------------------------------------
+
+parse_headers() {
+    local f name line desc def stage
+    ITEMS=() DESC=() DEF=() STAGE=()
+    for f in "$SETUP_DIR"/*.sh; do
+        name=${f##*/}
+        # setup.sh is this file; Chrome is a core step, not a menu item.
+        [[ $name == setup.sh || $name == install_chrome.sh ]] && continue
+        desc="" def=off stage=""
+        while IFS= read -r line; do
+            line=${line%$'\r'}
+            if [[ $line =~ ^#\ setup:\ *(.*[^ ])\ *$ ]]; then
+                desc=${BASH_REMATCH[1]}
+            elif [[ $line =~ ^#\ setup-default:\ *on\ *$ ]]; then
+                def=on
+            elif [[ $line =~ ^#\ setup-stage:\ *login\ *$ ]]; then
+                stage=login
+            fi
+        done < <(head -n 10 "$f")
+        [[ -n $desc ]] || continue
+        ITEMS+=("$name")
+        DESC[$name]=$desc DEF[$name]=$def STAGE[$name]=$stage
+    done
+    ITEMS+=(gdrive)
+    DESC[gdrive]="Google Drive mount (rclone)" DEF[gdrive]=off STAGE[gdrive]=login
+}
+
+# The saved answer wins; an item that is new since the last run takes its header default.
+item_default() {
+    if in_list "$1" "${CH[on]:-}"; then
+        echo on
+    elif in_list "$1" "${CH[off]:-}"; then
+        echo off
+    else
+        echo "${DEF[$1]}"
+    fi
+}
+
+# Fill TICK from the menu (or from the defaults when unattended) and save the answers.
+choose_items() {
+    local item args=() picked on="" off=""
+    TICK=()
+    if attended; then
+        for item in "${ITEMS[@]}"; do
+            args+=("$item" "${DESC[$item]}" "$(item_default "$item")")
+        done
+        picked=$(whiptail --title "Laptop setup" --separate-output --checklist \
+            "Choose what to install (space ticks, Enter confirms):" 24 78 15 \
+            "${args[@]}" 2>&1 >"$TTY") || return 1
+        for item in $picked; do TICK[$item]=1; done
+    else
+        for item in "${ITEMS[@]}"; do
+            [[ $(item_default "$item") == on ]] && TICK[$item]=1
+        done
+    fi
+    for item in "${ITEMS[@]}"; do
+        if [[ -n ${TICK[$item]:-} ]]; then on+=" $item"; else off+=" $item"; fi
+    done
+    CH[on]=${on# } CH[off]=${off# }
+}
+
+# The items this run works on: all ticked ones, or (apps mode) only the newly ticked.
+plan_items() {
+    local mode=$1 before=$2 item
+    RUN_ITEMS=()
+    for item in "${ITEMS[@]}"; do
+        [[ -n ${TICK[$item]:-} ]] || continue
+        [[ $mode == apps ]] && in_list "$item" "$before" && continue
+        RUN_ITEMS+=("$item")
+    done
+}
+
+planned() { in_list "$1" "${RUN_ITEMS[*]}"; }
+
+choose_profile() {
+    local def=${CH[profile]:-${SETUP_PROFILE:-personal}} args=() p
+    if attended; then
+        for p in "${PROFILES[@]}"; do
+            args+=("$p" "" "$([[ $p == "$def" ]] && echo on || echo off)")
+        done
+        PROFILE=$(whiptail --title "Dotfiles profile" --radiolist \
+            "chezmoi profile for this machine:" 12 60 4 "${args[@]}" 2>&1 >"$TTY") || return 1
+    else
+        PROFILE=$def
+    fi
+    CH[profile]=$PROFILE
+    echo "profile: $PROFILE"
+}
+
+check_hostname() {
+    local cur new
+    cur=$(hostname)
+    if attended; then
+        new=$(whiptail --title "Hostname" --inputbox \
+            "The installer set this hostname. Change it or press Enter:" 10 60 "$cur" 2>&1 >"$TTY") || return 1
+        if [[ -n $new && $new != "$cur" ]]; then
+            [[ $new =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || { warn "bad hostname: $new"; return 1; }
+            sudo hostnamectl set-hostname "$new" || return 1
+        fi
+    fi
+    echo "hostname: $(hostname)"
+}
+
+# --- core installs ------------------------------------------------------------
+
+sudo_keepalive() {
+    sudo -v || return 1
+    (while kill -0 "$$" 2>/dev/null; do
+        sudo -n -v 2>/dev/null
+        sleep 50
+    done) >/dev/null 2>&1 &
+    SUDO_PID=$!
+}
+
+install_prereqs() {
+    # git and curl: the one-liner installs git, but not every route runs it, and
+    # many install scripts use curl.
+    sudo apt-get update && sudo apt-get install -y git curl
+}
+
+install_pixi() {
+    [[ -x $HOME/.pixi/bin/pixi ]] && return 0
+    wget -qO- https://pixi.sh/install.sh | bash
+}
+
+install_chrome() {
+    command -v google-chrome >/dev/null && return 0
+    local tmp rc=0
+    tmp=$(mktemp -d)
+    (cd "$tmp" && bash "$SETUP_DIR/install_chrome.sh") || rc=$?
+    rm -rf "$tmp"
+    # `dpkg -i` does not pull in dependencies; apt fixes that here.
+    sudo apt-get install -f -y
+    command -v google-chrome >/dev/null && return 0
+    ((rc)) && return "$rc"
+    return 1
+}
+
+# --- logins -------------------------------------------------------------------
+
+chrome_signin() {
+    google-chrome --new-window https://accounts.google.com/ >/dev/null 2>&1 &
+    disown
+    echo "Sign in to Chrome in the window that opened (profile icon, top right)."
+    read -rp "Press Enter when you are signed in. " _ <"$TTY"
+    # The logins below open a browser: send them to the signed-in Chrome.
+    xdg-settings set default-web-browser google-chrome.desktop 2>/dev/null || true
+    export BROWSER=google-chrome
+}
+
+# Unlock Bitwarden once and export BW_SESSION. A new machine logs in first
+# (email, master password, OTP). The session goes through env only.
+bw_unlock() {
+    if [[ -n ${BW_SESSION:-} ]] && bw unlock --check >/dev/null 2>&1; then
+        return 0
+    fi
+    if bw status 2>/dev/null | grep -q '"status":"unauthenticated"'; then
+        echo "Log in to Bitwarden:"
+        BW_SESSION=$(bw login --raw <"$TTY" 2>"$TTY")
+    else
+        echo "Unlock Bitwarden:"
+        BW_SESSION=$(bw unlock --raw <"$TTY" 2>"$TTY")
+    fi
+    [[ -n $BW_SESSION ]] || return 1
+    export BW_SESSION
+    bw sync >/dev/null
+}
+
+# bw_field <name> <type> <username|password|notes>: print one field of the one
+# item whose name is exactly <name> and whose type is <type> (1 login, 2 secure
+# note). `bw get item` also matches loose text in other items, so it is not used.
+# The value goes to stdout only, never to a command line.
+bw_field() {
+    bw list items --search "$1" 2>/dev/null | BW_NAME=$1 BW_TYPE=$2 BW_FIELD=$3 python3 -c '
+import json, os, sys
+name, kind, field = os.environ["BW_NAME"], int(os.environ["BW_TYPE"]), os.environ["BW_FIELD"]
+try:
+    items = json.load(sys.stdin)
+except ValueError:
+    items = []
+hits = [i for i in items if i.get("name") == name and i.get("type") == kind]
+if len(hits) != 1:
+    what = "no" if not hits else str(len(hits))
+    sys.exit(f"Bitwarden: {what} item named {name!r} of type {kind}; asking instead.")
+item = hits[0]
+value = item.get("notes") if field == "notes" else (item.get("login") or {}).get(field)
+sys.stdout.write(value or "")
+'
+}
+
+github_ssh_ok() {
+    ssh -o BatchMode=yes -T git@github.com 2>&1 | grep -q 'successfully authenticated'
+}
+
+github_known_hosts() {
+    ssh-keygen -F github.com >/dev/null 2>&1 && return 0
+    mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+    # Host keys from the GitHub API over HTTPS, not from a first SSH connection.
+    gh api meta --jq '.ssh_keys[]' | sed 's/^/github.com /' >>"$HOME/.ssh/known_hosts"
+}
+
+# gh makes the login in the browser; this script makes the key, so that its
+# title is <hostname>-<date>, and uploads it.
+github_login() {
+    local key=$HOME/.ssh/id_ed25519 title
+    title="$(hostname)-$(date +%F)"
+    mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+    [[ -f $key ]] || ssh-keygen -q -t ed25519 -N "" -C "$title" -f "$key" || return 1
+    if ! gh auth status --hostname github.com >/dev/null 2>&1; then
+        ontty gh auth login --hostname github.com --git-protocol ssh --web \
+            --skip-ssh-key --scopes admin:public_key || return 1
+    fi
+    github_known_hosts || return 1
+    if ! github_ssh_ok; then
+        gh ssh-key add "$key.pub" --title "$title" ||
+            { ontty gh auth refresh --hostname github.com --scopes admin:public_key &&
+                gh ssh-key add "$key.pub" --title "$title"; }
+    fi
+    github_ssh_ok && GITHUB_OK=1
+}
+
+# Google Drive: rclone with the user's own OAuth client (rclone's shared client
+# is rate-limited). The client comes from rclone.conf, then GDRIVE_CLIENT_ID and
+# GDRIVE_CLIENT_SECRET, then Bitwarden, then a prompt. The secret never goes on
+# a command line.
+gdrive_login() {
+    local conf id=${GDRIVE_CLIENT_ID:-} secret=${GDRIVE_CLIENT_SECRET:-}
+    command -v fusermount3 >/dev/null ||
+        { warn "fusermount3 is missing, so the mount cannot work: sudo apt install fuse3"; return 1; }
+    if rclone lsd gdrive: --max-depth 1 >/dev/null 2>&1; then
+        echo "rclone remote gdrive: works. No sign-in needed."
+        return 0
+    fi
+    if [[ -n $id ]] || ! rclone config show gdrive 2>/dev/null | grep -q '^client_secret = .'; then
+        if [[ -z $id && -n ${BW_SESSION:-} ]] && id=$(bw_field "$BW_DRIVE_ITEM" 1 username); then
+            echo "Reading the OAuth client from Bitwarden item '$BW_DRIVE_ITEM'."
+            secret=$(bw_field "$BW_DRIVE_ITEM" 1 password) || secret=""
+        fi
+        [[ -n $id ]] || read -rp "Google OAuth client ID: " id <"$TTY"
+        [[ -n $secret ]] || { read -rsp "Google OAuth client secret (hidden): " secret <"$TTY" && echo; }
+        [[ -n $id && -n $secret ]] || return 1
+        rclone config delete gdrive >/dev/null 2>&1
+        conf=$(rclone config file | tail -n 1)
+        mkdir -p "$(dirname "$conf")"
+        printf '\n[gdrive]\ntype = drive\nscope = drive\nclient_id = %s\nclient_secret = %s\n' \
+            "$id" "$secret" >>"$conf"
+        chmod 600 "$conf"
+    fi
+    echo "Sign in to Google in the browser. If Google says the app is not verified,"
+    echo "click Advanced, then Go to the app."
+    ontty rclone config reconnect gdrive: --auto-confirm
+}
+
+# ZeroTier networks: one Bitwarden secure note, one "<label> <16-hex-id>" per line.
+zt_parse_note() {
+    local label id rest
+    while read -r label id rest; do
+        [[ $label =~ ^[A-Za-z0-9._-]+$ && $id =~ ^[0-9a-fA-F]{16}$ && -z $rest ]] &&
+            printf '%s %s\n' "$label" "${id,,}"
+    done
+    return 0
+}
+
+# Fill ZT_IDS (and ZT_LABELS) from the note and a checklist, or ask for one ID.
+zt_choose() {
+    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-}
+    ZT_IDS=() ZT_LABELS=()
+    if [[ -n ${BW_SESSION:-} ]]; then
+        note=$(bw_field "$BW_ZT_ITEM" 2 notes)
+    fi
+    mapfile -t nets < <(zt_parse_note <<<"$note")
+    if ((${#nets[@]})); then
+        for line in "${nets[@]}"; do
+            label=${line% *}
+            # No saved answer yet: tick every network.
+            if [[ -z $saved ]] || in_list "$label" "$saved"; then
+                args+=("$label" "" on)
+            else
+                args+=("$label" "" off)
+            fi
+        done
+        picked=$(whiptail --title ZeroTier --separate-output --checklist \
+            "Networks to join:" 16 60 8 "${args[@]}" 2>&1 >"$TTY") || return 1
+        for line in "${nets[@]}"; do
+            label=${line% *} id=${line#* }
+            in_list "$label" "${picked//$'\n'/ }" && ZT_LABELS+=("$label") && ZT_IDS+=("$id")
+        done
+        CH[zerotier]=${ZT_LABELS[*]}
+    else
+        id=$(whiptail --title ZeroTier --inputbox \
+            "No Bitwarden note '$BW_ZT_ITEM'. ZeroTier network ID (16 hex digits):" \
+            10 70 2>&1 >"$TTY") || return 1
+        [[ $id =~ ^[0-9a-fA-F]{16}$ ]] || { warn "not a network ID"; return 1; }
+        ZT_IDS=("${id,,}")
+    fi
+    ((${#ZT_IDS[@]}))
+}
+
+zt_join() {
+    zt_choose || return 1
+    run_script install_zerotier.sh "${ZT_IDS[@]}" || return 1
+    echo "Approve this machine in ZeroTier Central: https://my.zerotier.com/"
+    sudo zerotier-cli info 2>/dev/null || true
+}
+
+login_phase() {
+    local item
+    if ! attended; then
+        step skip optional "chrome-signin (unattended)"
+        step skip core "github-login (unattended)"
+        planned gdrive && step skip optional "gdrive-login (unattended)"
+        planned install_zerotier.sh && step skip optional "install_zerotier.sh (unattended: no network ID)"
+        for item in "${RUN_ITEMS[@]}"; do
+            [[ ${STAGE[$item]} == login && $item != gdrive ]] && step skip optional "$item (unattended)"
+        done
+        return 0
+    fi
+    if [[ $MODE == full ]]; then
+        command -v google-chrome >/dev/null && run_step optional chrome-signin chrome_signin
+        run_step core github-login github_login
+    else
+        github_ssh_ok && GITHUB_OK=1
+    fi
+    if planned gdrive || planned install_zerotier.sh; then
+        run_step optional bitwarden bw_unlock
+    fi
+    planned gdrive && run_step optional gdrive-login gdrive_login
+    planned install_zerotier.sh && run_step optional install_zerotier.sh zt_join
+    for item in "${RUN_ITEMS[@]}"; do
+        [[ ${STAGE[$item]} == login && $item != gdrive ]] && run_step optional "$item" run_script "$item"
+    done
+    return 0
+}
+
+# --- dotfiles, apps, remote ---------------------------------------------------
+
+# Without a GitHub login the SSH-only chezmoi externals cannot clone, and chezmoi
+# stops at the first one that fails. Then a shim adds --exclude=externals to
+# `chezmoi init` and `chezmoi apply`, and the summary says so.
+chezmoi_shim() {
+    local dir=$1 real
+    [[ -x $HOME/.pixi/bin/chezmoi ]] || pixi global install chezmoi || return 1
+    real=$HOME/.pixi/bin/chezmoi
+    cat >"$dir/chezmoi" <<EOF
+#!/bin/sh
+case "\$1" in init|apply|update) exec "$real" "\$@" --exclude=externals ;; esac
+exec "$real" "\$@"
+EOF
+    chmod +x "$dir/chezmoi"
+}
+
+dotfiles() {
+    local url=$DOTFILES_URL shim="" rc=0
+    if [[ ! -d $CHEZMOI_SRC/.git ]]; then
+        ((GITHUB_OK)) && [[ -z ${SETUP_DOTFILES_URL:-} ]] && url=$DOTFILES_SSH_URL
+        rm -rf "$CHEZMOI_SRC"
+        GIT_TERMINAL_PROMPT=0 git clone "$url" "$CHEZMOI_SRC" || return 1
+    fi
+    if ((!GITHUB_OK)); then
+        shim=$(mktemp -d)
+        chezmoi_shim "$shim" || return 1
+    fi
+    # BatchMode: an SSH host-key or password question must fail, not hang the run.
+    (cd "$HOME" && PATH="${shim:+$shim:}$PATH" GIT_TERMINAL_PROMPT=0 \
+        GIT_SSH_COMMAND="ssh -o BatchMode=yes" CHEZMOI_PROFILE="$PROFILE" \
+        bash "$CHEZMOI_SRC/install.sh") || rc=$?
+    [[ -n $shim ]] && rm -rf "$shim"
+    return "$rc"
+}
+
+gdrive_mount() {
+    systemctl --user daemon-reload && systemctl --user enable --now rclone-gdrive.service
+}
+
+# run_script <name> [args...]: run a menu script from a scratch directory.
+run_script() {
+    local name=$1 tmp rc=0
+    shift
+    tmp=$(mktemp -d)
+    (cd "$tmp" && bash "$SETUP_DIR/$name" "$@") || rc=$?
+    rm -rf "$tmp"
+    return "$rc"
+}
+
+app_phase() {
+    local item
+    for item in "${RUN_ITEMS[@]}"; do
+        [[ ${STAGE[$item]} == login || $item == install_zerotier.sh ]] && continue
+        run_step optional "$item" run_script "$item"
+    done
+}
+
+switch_remotes() {
+    if ((!GITHUB_OK)); then
+        step skip optional "remote-ssh (no GitHub login)"
+        return 0
+    fi
+    if [[ -d $SETUP_DIR/.git ]]; then
+        run_step optional remote-ssh git -C "$SETUP_DIR" remote set-url origin "$REPO_SSH_URL"
+    else
+        step skip optional "remote-ssh (no .git in $SETUP_DIR)"
+    fi
+    if [[ -d $CHEZMOI_SRC/.git && $(git -C "$CHEZMOI_SRC" remote get-url origin) == https://* ]]; then
+        run_step optional dotfiles-remote-ssh git -C "$CHEZMOI_SRC" remote set-url origin "$DOTFILES_SSH_URL"
+    fi
+}
+
+# --- main ---------------------------------------------------------------------
+
+main() {
+    MODE=full
+    case ${1:-} in
+    "") ;;
+    apps) MODE=apps ;;
+    *)
+        echo "usage: setup.sh [apps]" >&2
+        exit 2
+        ;;
+    esac
+    set -uo pipefail
+    mkdir -p "$STATE_DIR"
+    LOG=$STATE_DIR/$(date +%F).log
+    exec > >(tee -a "$LOG") 2>&1
+    trap finish EXIT
+    echo "setup.sh $MODE started $(date -Is) (unattended=$UNATTENDED)"
+
+    run_step core sudo sudo_keepalive
+    load_choices
+    local before=${CH[on]:-}
+    if [[ $MODE == full ]]; then
+        run_step core profile choose_profile
+        run_step core hostname check_hostname
+    fi
+    parse_headers
+    run_step core menu choose_items
+    plan_items "$MODE" "$before"
+    save_choices
+
+    if [[ $MODE == full ]]; then
+        run_step core prerequisites install_prereqs
+        run_step core pixi install_pixi
+        run_step optional chrome install_chrome
+    fi
+    login_phase
+    save_choices # the ZeroTier answer
+
+    if [[ $MODE == full ]]; then
+        run_step core dotfiles dotfiles
+        ((GITHUB_OK)) || step skip optional "dotfiles-externals (no GitHub login)"
+    fi
+    if planned gdrive; then
+        if has_step "ok optional gdrive-login"; then
+            run_step optional gdrive-mount gdrive_mount
+        else
+            step skip optional "gdrive-mount (no Drive login)"
+        fi
+    fi
+    app_phase
+    [[ $MODE == full ]] && switch_remotes
+    return 0
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

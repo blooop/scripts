@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Unit checks for setup.sh: header parser, menu defaults, saved choices,
+# apps mode, ZeroTier note parser and the summary. No root, no network.
+#   bash test/setup_unit.sh
+
+# Stubs are called by setup.sh, and globals are read by it.
+# shellcheck disable=SC2034,SC2329
+# shellcheck source-path=SCRIPTDIR
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+PASS=0 FAIL=0
+
+check() { # check <name> <expected> <actual>
+    if [[ $2 == "$3" ]]; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf 'FAIL %s\n  want: %q\n  got:  %q\n' "$1" "$2" "$3"
+    fi
+}
+
+# Fixture scripts with headers.
+mkdir -p "$T/repo"
+printf '#!/bin/bash\n# setup: App A\n# setup-default: on\n' >"$T/repo/a.sh"
+printf '#!/bin/bash\n# setup: App B  \r\n' >"$T/repo/b.sh"
+printf '#!/bin/bash\n# setup: Log in to a thing\n# setup-stage: login\n' >"$T/repo/login_x.sh"
+printf '#!/bin/bash\n# no header\n' >"$T/repo/plain.sh"
+{ printf '#!/bin/bash\n'; for _ in $(seq 10); do echo '#'; done; echo '# setup: too late'; } >"$T/repo/late.sh"
+printf '#!/bin/bash\n# setup: Chrome\n' >"$T/repo/install_chrome.sh"
+printf '#!/bin/bash\n# setup: ZeroTier\n' >"$T/repo/install_zerotier.sh"
+printf '#!/bin/bash\n# setup: not me\n' >"$T/repo/setup.sh"
+
+export SETUP_DIR=$T/repo CHOICES_FILE=$T/choices SETUP_TTY=/dev/null SETUP_UNATTENDED=1
+# shellcheck source=../setup.sh
+source "$HERE/../setup.sh"
+
+# Stubs. whiptail prints $WT_OUT on stderr, the way the real one returns answers.
+WT_CALLS=0
+whiptail() { WT_CALLS=$((WT_CALLS + 1)); printf '%s' "${WT_OUT:-}" >&2; }
+# bw prints $BW_JSON for `bw list items`; BW_NOTE builds a one-note vault.
+bw() {
+    [[ $1 == list ]] || return 1
+    if [[ -n ${BW_JSON:-} ]]; then printf '%s' "$BW_JSON"; return; fi
+    NOTE=${BW_NOTE:-} python3 -c 'import json, os
+n = os.environ["NOTE"]
+print(json.dumps([{"name": "zerotier networks", "type": 2, "notes": n}] if n else []))'
+}
+
+# --- header parser
+parse_headers
+check "items" "a.sh b.sh install_zerotier.sh login_x.sh gdrive" "${ITEMS[*]}"
+check "desc trimmed, CR dropped" "App B" "${DESC[b.sh]}"
+check "default on" "on off" "${DEF[a.sh]} ${DEF[b.sh]}"
+check "login stage" "login|login|" "${STAGE[login_x.sh]}|${STAGE[gdrive]}|${STAGE[a.sh]}"
+
+# --- unattended menu: header defaults, no whiptail
+load_choices
+choose_items
+check "unattended ticks defaults" "a.sh" "${!TICK[*]}"
+check "no whiptail when unattended" 0 "$WT_CALLS"
+check "on/off lists" "a.sh|b.sh install_zerotier.sh login_x.sh gdrive" "${CH[on]}|${CH[off]}"
+
+# --- saved choices win; a new item takes its header default
+CH[profile]=shared
+save_choices
+printf '#!/bin/bash\n# setup: New C\n# setup-default: on\n' >"$T/repo/c.sh"
+printf 'on=b.sh gdrive\noff=a.sh\nprofile=shared\nzerotier=home lab\nbad line\n' >"$CHOICES_FILE"
+load_choices
+parse_headers
+check "profile loaded" shared "${CH[profile]}"
+check "zerotier labels loaded" "home lab" "${CH[zerotier]}"
+check "saved on" on "$(item_default b.sh)"
+check "saved off beats header on" off "$(item_default a.sh)"
+check "new item takes header default" on "$(item_default c.sh)"
+check "unsaved off item" off "$(item_default login_x.sh)"
+
+# --- save and load again keeps every key
+save_choices
+load_choices
+check "round trip" "b.sh gdrive|a.sh|shared|home lab" "${CH[on]}|${CH[off]}|${CH[profile]}|${CH[zerotier]}"
+
+# --- attended menu reads the whiptail answer; apps mode keeps only new ticks
+SETUP_UNATTENDED=0 UNATTENDED=0
+before=${CH[on]}
+WT_OUT=$'b.sh\nc.sh\nlogin_x.sh\n'
+choose_items
+check "attended ticks" "b.sh c.sh login_x.sh" "$(printf '%s\n' "${!TICK[@]}" | sort | xargs)"
+plan_items apps "$before"
+check "apps: only new" "c.sh login_x.sh" "${RUN_ITEMS[*]}"
+plan_items full "$before"
+check "full: all ticked" "b.sh c.sh login_x.sh" "${RUN_ITEMS[*]}"
+check "planned" "yes no" "$(planned c.sh && echo yes) $(planned gdrive || echo no)"
+whiptail() { return 1; }
+choose_items
+check "cancel fails the menu" 1 "$?"
+
+# --- ZeroTier note parser
+note=$'home 0123456789ABCDEF\nlab 1111111111111111\n\nbad\nx 123\ntwo words 2222222222222222\nlab2 333333333333333g\n'
+check "note parser" $'home 0123456789abcdef\nlab 1111111111111111' "$(zt_parse_note <<<"$note")"
+
+# --- ZeroTier checklist: saved labels are the defaults, ticks are saved
+whiptail() { echo "$*" >"$T/wt_args"; printf '%s' "${WT_OUT:-}" >&2; }
+export BW_SESSION=stub BW_NOTE=$note
+CH[zerotier]="lab"
+WT_OUT=$'home\n'
+zt_choose
+check "zt ids" "0123456789abcdef" "${ZT_IDS[*]}"
+check "zt saved" "home" "${CH[zerotier]}"
+check "zt defaults from saved" "home  off lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
+CH[zerotier]=""
+zt_choose
+check "zt first run ticks all" "home  on lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
+WT_OUT=""
+zt_choose
+check "zt none ticked fails" 1 "$?"
+BW_NOTE="" WT_OUT=abcdefabcdefabcd
+zt_choose
+check "zt no note: asks for one id" "abcdefabcdefabcd" "${ZT_IDS[*]}"
+WT_OUT=nothex
+zt_choose 2>/dev/null
+check "zt bad id fails" 1 "$?"
+
+# --- Bitwarden lookup: exact name and type only
+login() { printf '{"name":"%s","type":%s,"notes":"%s","login":{"username":"%s","password":"%s"}}' "$@"; }
+D="rclone gdrive oauth"
+BW_JSON="[]"
+check "bw: zero matches" "|1" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: zero matches says so" "Bitwarden: no item named 'rclone gdrive oauth' of type 1; asking instead." "$out"
+BW_JSON="[$(login "$D" 1 "" id1 sec1)]"
+check "bw: one exact, username" "id1" "$(bw_field "$D" 1 username)"
+check "bw: one exact, password" "sec1" "$(bw_field "$D" 1 password)"
+BW_JSON="[$(login "old $D" 1 "" x x), $(login other 2 "see $D" x x), $(login "$D" 1 "" id2 sec2)]"
+check "bw: exact among loose matches" "id2" "$(bw_field "$D" 1 username)"
+BW_JSON="[$(login "$D" 1 "" a a), $(login "$D" 1 "" b b)]"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; asking instead." "$? $out"
+BW_JSON="[$(login "$D" 2 "" id3 sec3)]"
+bw_field "$D" 1 username >/dev/null 2>&1
+check "bw: right name, wrong type" 1 "$?"
+BW_JSON="[$(login "zerotier networks" 1 "home 0123456789abcdef" x x)]"
+bw_field "zerotier networks" 2 notes >/dev/null 2>&1
+check "bw: zerotier note must be a secure note" 1 "$?"
+unset BW_JSON
+
+# --- summary file and exit status
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary
+    trap finish EXIT
+    step ok core sudo >/dev/null
+    step skip core "github-login (unattended)" >/dev/null
+    step fail optional b.sh >/dev/null
+) >/dev/null 2>&1
+check "summary ok exit" 0 "$?"
+check "summary lines" $'ok core sudo\nskip core github-login (unattended)\nfail optional b.sh' "$(cat "$T/summary")"
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary
+    trap finish EXIT
+    run_step optional fine true
+    run_step core broken false
+    run_step optional never true
+) >/dev/null 2>&1
+check "core fail exits 1" 1 "$?"
+check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T/summary")"
+check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
+
+echo "setup_unit: $PASS passed, $FAIL failed"
+((FAIL == 0))

@@ -1,0 +1,31 @@
+#!/bin/bash
+# The one-liner for a fresh Xubuntu 26.04 machine. It needs only wget:
+#
+#   wget -qO- https://blooop.github.io/scripts/setup | bash
+#
+# It installs git, clones github.com/blooop/scripts to ~/projects/scripts over
+# HTTPS (setup.sh switches the remote to SSH at the end), and starts setup.sh on
+# the terminal. Arguments go to setup.sh: `... | bash -s apps`.
+#
+# Everything is in main(), so bash reads the whole script before it runs a
+# command: under `wget | bash` the script is stdin, and a command that reads
+# stdin would eat the rest of it.
+
+main() {
+    set -euo pipefail
+    local dir=$HOME/projects/scripts
+    if ! command -v git >/dev/null; then
+        sudo apt-get update </dev/null
+        sudo apt-get install -y git </dev/null
+    fi
+    if [ -d "$dir/.git" ]; then
+        git -C "$dir" pull --ff-only </dev/null || echo "Could not update $dir; using it as it is."
+    else
+        mkdir -p "$(dirname "$dir")"
+        git clone https://github.com/blooop/scripts.git "$dir" </dev/null
+    fi
+    cd "$dir"
+    exec bash ./setup.sh "$@" </dev/tty
+}
+
+main "$@"
