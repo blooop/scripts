@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# setup: Gemini CLI (Node through nvm)
 # Minimal install: wget, nvm (Node LTS),  Gemini CLI.
 
 set -e
@@ -13,7 +14,7 @@ else
 	else
 		wget -q -O - https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
 	fi
-	# shellcheck disable=SC1090
+	# shellcheck source=/dev/null
 	source "$NVM_DIR/nvm.sh"
 	echo "Installing latest LTS Node via nvm"
 	nvm install --lts
@@ -26,7 +27,7 @@ if [ "$nver_major" -lt 20 ]; then
 	echo "Upgrading Node to latest LTS (current: $(node -v))"
 	export NVM_DIR="$HOME/.nvm"
 	if [ -s "$NVM_DIR/nvm.sh" ]; then
-		# shellcheck disable=SC1090
+		# shellcheck source=/dev/null
 		. "$NVM_DIR/nvm.sh"
 		nvm install --lts
 		nvm use --lts

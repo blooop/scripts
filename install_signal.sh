@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Signal Desktop
 
 # Script to install Signal Desktop on Debian-based Linux distributions
 # NOTE: This only works for 64-bit Debian-based systems (Ubuntu, Mint, etc.)

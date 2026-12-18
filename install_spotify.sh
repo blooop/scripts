@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Spotify
 
 set -e
 

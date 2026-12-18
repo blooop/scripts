@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Slack
 # install_slack.sh
 # Installs Slack from the official .deb.
 # Avoids the snap, which prompts "Allow snap 'slack' to change ..." on every

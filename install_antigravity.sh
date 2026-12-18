@@ -1,6 +1,7 @@
 #!/bin/bash
+# setup: Antigravity editor
 
-# Scriinstall_cursor.sh
+# Installs Antigravity from its apt repository.
 sudo mkdir -p /etc/apt/keyrings
 curl -fsSL https://us-central1-apt.pkg.dev/doc/repo-signing-key.gpg | \
   sudo gpg --dearmor -o /etc/apt/keyrings/antigravity-repo-key.gpg

@@ -1,9 +1,10 @@
 #!/bin/bash
+# setup: File tools (FSearch, Filelight, Dolphin)
 
 #global search as you type gui
 sudo add-apt-repository ppa:christian-boxdoerfer/fsearch-stable -y
 sudo apt update
-sudo apt install fsearch
+sudo apt install -y fsearch
 
 #disk space usage
 #qml-module-* deps are required or the scan-view (MapPage.qml) fails to load and folders can't be scanned

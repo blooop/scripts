@@ -1,20 +1,18 @@
 #!/bin/bash
+# setup: Cursor editor
+#
+# Downloads and installs Cursor from its .deb.
 
-# Script to download and install Cursor
+set -euo pipefail
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading the Cursor .deb package..."
-wget -O cursor.deb "https://downloader.cursor.sh/linux/deb/x64"
+wget -qO "$tmp/cursor.deb" "https://downloader.cursor.sh/linux/deb/x64"
+chmod 644 "$tmp/cursor.deb"
 
 echo "Installing Cursor..."
-sudo dpkg -i cursor.deb
-
-# Install dependencies if needed
-if [ $? -ne 0 ]; then
-    echo "Fixing dependencies..."
-    sudo apt install -f -y
-fi
-
-echo "Cleaning up downloaded files..."
-rm cursor.deb
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "$tmp/cursor.deb"
 
 echo "Cursor installation completed!"

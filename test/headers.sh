@@ -1,0 +1,135 @@
+#!/bin/bash
+# Checks the setup-menu contract and the scripts that take arguments.
+# It installs nothing: the ZeroTier and gcloud checks run against stubs.
+#
+# Usage: test/headers.sh   (exits 0 when every check passes)
+#
+# Contract that setup.sh reads, in the first 10 lines of a script:
+#   # setup: <description>   makes the script a menu item
+#   # setup-default: on      pre-ticks it
+#   # setup-stage: login     runs it in the attended login phase
+
+set -uo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root" || exit 1
+
+failures=0
+pass() { echo "ok   $*"; }
+fail() { echo "FAIL $*"; failures=$((failures + 1)); }
+
+# --- Menu headers -----------------------------------------------------------
+menu=0
+for f in *.sh; do
+    grep -qE '^# setup(-[a-z]+)?:' "$f" || continue
+    if ! head -n 10 "$f" | grep -qE '^# setup: [^[:space:]]'; then
+        fail "$f: '# setup' lines but no '# setup: <description>' in the first 10 lines"
+        continue
+    fi
+    menu=$((menu + 1))
+    if bad=$(grep -nE '^# setup(-[a-z]+)?:' "$f" | grep -vE '^([1-9]|10):'); then
+        fail "$f: a '# setup' line after line 10: $bad"
+    fi
+    if bad=$(grep -E '^# setup(-[a-z]+)?:' "$f" | grep -vE '^# setup: .|^# setup-default: on$|^# setup-stage: login$'); then
+        fail "$f: unknown header: $bad"
+    fi
+    [ -x "$f" ] || fail "$f: not executable"
+    bash -n "$f" || fail "$f: bash -n"
+done
+if [ "$menu" -gt 0 ]; then pass "$menu menu scripts have valid headers"; else fail "no menu scripts found"; fi
+
+# --- No reference to a deleted script ---------------------------------------
+deleted=(
+    install.sh chezmoi.sh setup_git_ssh.sh set_default_terminal.sh
+    install_google_drive.sh install_gnome_online_accounts.sh
+    install_devtools.sh install_neovim.sh install_rust.sh install_lazydocker.sh
+    install_devpod.sh install_pixi.sh install_gcloud.sh install_uv.sh
+)
+for name in "${deleted[@]}"; do
+    [ -e "$name" ] && fail "$name still exists"
+    # A bare or ./ reference; a URL such as https://example.com/install.sh is fine.
+    re="(^|[^[:alnum:]_./-]|(^|[^[:alnum:]_.-])\./)${name//./\\.}([^[:alnum:]_.-]|$)"
+    if hits=$(find . -name .git -prune -o -type f ! -path ./test/headers.sh -print0 |
+        xargs -0 grep -nE "$re" 2>/dev/null); then
+        fail "reference to deleted $name: $hits"
+    fi
+done
+pass "checked references to ${#deleted[@]} deleted scripts"
+
+# --- Stubs ------------------------------------------------------------------
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+stubs="$tmp/bin"
+mkdir -p "$stubs"
+log="$tmp/calls.log"
+# Every command that would change the machine logs its arguments and succeeds.
+for cmd in curl wget zerotier-cli systemctl dpkg apt-get; do
+    printf '#!/bin/bash\necho "%s $*" >> "%s"\n' "$cmd" "$log" > "$stubs/$cmd"
+done
+printf '#!/bin/bash\n"$@"\n' > "$stubs/sudo"
+chmod +x "$stubs"/*
+
+# run_zt ARGS...: run install_zerotier.sh against the stubs, with a new log.
+run_zt() {
+    : > "$log"
+    PATH="$stubs:$PATH" ./install_zerotier.sh "$@" > "$tmp/out" 2>&1
+}
+
+# --- install_zerotier.sh ----------------------------------------------------
+good1=0123456789abcdef
+good2=FEDCBA9876543210
+if run_zt; then fail "zerotier: no argument exits 0"
+elif ! grep -q Usage "$tmp/out"; then fail "zerotier: no argument prints no usage"
+elif [ -s "$log" ]; then fail "zerotier: no argument still ran: $(cat "$log")"
+else pass "zerotier: no argument fails with usage"; fi
+
+for bad in 0123 0123456789abcdeg 0123456789abcdef0 "" "0123456789abcde f"; do
+    if run_zt "$good1" "$bad"; then fail "zerotier: accepts bad ID '$bad'"
+    elif [ -s "$log" ]; then fail "zerotier: bad ID '$bad' still ran: $(cat "$log")"
+    else pass "zerotier: rejects bad ID '$bad' before any change"; fi
+done
+
+if ! run_zt "$good1" "$good2"; then
+    fail "zerotier: two good IDs exit non-zero: $(cat "$tmp/out")"
+else
+    want=(
+        "zerotier-cli join $good1"
+        "zerotier-cli set $good1 allowDNS=1"
+        "zerotier-cli join ${good2,,}"
+        "zerotier-cli set ${good2,,} allowDNS=1"
+    )
+    ok=1
+    for w in "${want[@]}"; do
+        grep -qxF "$w" "$log" || { fail "zerotier: missing call '$w'"; ok=0; }
+    done
+    [ "$ok" -eq 1 ] && pass "zerotier: joins each ID and sets allowDNS=1"
+fi
+
+# --- login_gcloud.sh --------------------------------------------------------
+home="$tmp/home"
+mkdir -p "$home"
+# A PATH with no gcloud on it: only the system dirs.
+if HOME="$home" PATH=/usr/bin:/bin ./login_gcloud.sh > "$tmp/out" 2>&1; then
+    fail "gcloud: exits 0 with no gcloud"
+elif ! grep -q 'gcloud not found' "$tmp/out"; then
+    fail "gcloud: unclear failure: $(cat "$tmp/out")"
+else
+    pass "gcloud: fails clearly with no gcloud"
+fi
+
+mkdir -p "$home/.pixi/bin"
+printf '#!/bin/bash\necho "gcloud $*"\n' > "$home/.pixi/bin/gcloud"
+chmod +x "$home/.pixi/bin/gcloud"
+if out=$(HOME="$home" PATH=/usr/bin:/bin ./login_gcloud.sh 2>&1) &&
+    [ "$out" = "gcloud auth login --update-adc" ]; then
+    pass "gcloud: finds ~/.pixi/bin/gcloud and runs auth login --update-adc"
+else
+    fail "gcloud: got '$out'"
+fi
+
+echo
+if [ "$failures" -gt 0 ]; then
+    echo "$failures check(s) failed"
+    exit 1
+fi
+echo "all checks passed"

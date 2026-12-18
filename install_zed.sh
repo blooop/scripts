@@ -1,4 +1,5 @@
 #!/bin/bash
+# setup: Zed editor
 set -e
 
 if command -v zed &>/dev/null; then
