@@ -92,7 +92,9 @@ runs `/usr/local/bin/setup-vm-hook`. The hook does these steps:
    `~/.local/state/setup/` to `/mnt/setup-run/state/`. It writes the exit status to
    `/mnt/setup-run/exit-status`, and the marker `SETUP-VM: setup exit=<n>` to the
    serial console.
-5. When the exit status is 0, the hook removes itself, so it runs once.
+5. When the exit status is 0, the hook removes itself. Only `vm.sh run` writes
+   `/mnt/setup-run/request`; `vm.sh gui` removes it, so a login in the window
+   runs no setup, even after `--reset` or a failed run.
 
 `vm.sh run` passes when all of these are true:
 

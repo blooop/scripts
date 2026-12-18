@@ -357,6 +357,7 @@ cmd_gui() {
             ;;
     esac
     mkdir -p "$RUN_DIR"
+    rm -f "$RUN_DIR/request" "$RUN_DIR/entry.sh"
     start_vm gtk "${extra[@]}" \
         -virtfs local,path="$REPO",mount_tag=scripts,security_model=none,readonly=on \
         -virtfs local,path="$RUN_DIR",mount_tag=setup_run,security_model=none
