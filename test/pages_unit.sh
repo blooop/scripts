@@ -44,6 +44,9 @@ rejects "an ai that holds VM text (NOPASSWD, SETUP_UNATTENDED)" "$s"
 s=$(new_site extra); echo hi > "$s/index.html"
 rejects "a file not in the allow-list" "$s"
 
+s=$(new_site space-name); echo hi > "$s/ai setup"
+rejects "a file named 'ai setup'" "$s"
+
 s=$(new_site subdir); mkdir -p "$s/autoinstall"; cp "$good/ai" "$s/autoinstall/x.yaml"
 rejects "a sub-directory" "$s"
 

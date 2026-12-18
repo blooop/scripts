@@ -10,7 +10,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VM_FILE=$REPO/autoinstall/xubuntu-26.04-vm.yaml
-ALLOWED="ai setup"
+ALLOWED=(ai setup)
 # Text that only the VM file holds: its header, hostname and hook, the
 # password-less sudo and the unattended run.
 VM_MARKERS='TEST VM ONLY|setup-vm|NOPASSWD|SETUP_UNATTENDED|autologin-user'
@@ -19,10 +19,15 @@ site=${1:?usage: pages/check.sh SITEDIR}
 [[ -d $site ]] || { echo "pages/check.sh: FAIL: no directory $site" >&2; exit 1; }
 fails=0
 bad() { echo "pages/check.sh: FAIL: $*" >&2; fails=$((fails + 1)); }
+allowed() {
+    local name
+    for name in "${ALLOWED[@]}"; do [[ $1 == "$name" ]] && return 0; done
+    return 1
+}
 
 while IFS= read -r -d '' f; do
     rel=${f#"$site"/}
-    [[ " $ALLOWED " == *" $rel "* ]] || bad "not in the allow-list: $rel"
+    allowed "$rel" || bad "not in the allow-list: $rel"
     if [[ -f $VM_FILE ]] && cmp -s "$f" "$VM_FILE"; then
         bad "$rel is the test-VM autoinstall file"
     fi
@@ -31,7 +36,7 @@ while IFS= read -r -d '' f; do
     fi
 done < <(find "$site" -mindepth 1 \( -type f -o -type l -o -type d \) -print0)
 
-for name in $ALLOWED; do
+for name in "${ALLOWED[@]}"; do
     [[ -f $site/$name ]] || bad "missing: $name"
 done
 
@@ -50,4 +55,4 @@ if ((fails)); then
     echo "pages/check.sh: $fails problem(s) in $site" >&2
     exit 1
 fi
-echo "pages/check.sh: ok: $site holds only: $ALLOWED"
+echo "pages/check.sh: ok: $site holds only: ${ALLOWED[*]}"
