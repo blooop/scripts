@@ -326,6 +326,9 @@ check "dotfiles: other repo, unpushed commit: kept" "rc=0 $T/srcA" \
 D4=$T/dots-same
 check "dotfiles: same repo with a ref: checks out the ref, no move" "rc=0 alt 0" \
     "$(dots "$D4" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D4/chezmoi" branch --show-current) $(grep -c WARNING "$D4/out")"
+D5=$T/dots-norepo
+check "dotfiles: other repo, no repo chosen: clone kept and used, nothing moved" "rc=0 $T/srcA A 0 0" \
+    "$(dots "$D5" 'unset SETUP_DOTFILES_REPO') $(git -C "$D5/chezmoi" config --get remote.origin.url) $(cat "$D5/home/ran") $(find "$D5" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c WARNING "$D5/out")"
 
 # --- sudo: `sudo -v` asks for a password unless every sudoers rule for the user
 # is NOPASSWD (verifypw=all), so a NOPASSWD rule plus group sudo still prompts.

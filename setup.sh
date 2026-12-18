@@ -607,7 +607,8 @@ dotfiles() {
     local url=$DOTFILES_URL
     # The dotfiles installer pulls and applies this clone, so it stays a real
     # git checkout. A chosen repo or branch is cloned over HTTPS, as given.
-    if [[ -d $CHEZMOI_SRC/.git ]]; then
+    # Only a chosen repo replaces an existing clone of another repo.
+    if [[ -n ${SETUP_DOTFILES_REPO:-} && -d $CHEZMOI_SRC/.git ]]; then
         dotfiles_source "$url" || return 1
     fi
     if [[ ! -d $CHEZMOI_SRC/.git ]]; then
