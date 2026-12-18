@@ -52,7 +52,7 @@ The file's `late-commands` write two files into the new system:
 
 The script waits up to 60 s for the network, then downloads
 `https://blooop.github.io/scripts/setup` and runs it with `bash`. If the download
-fails, it asks you to connect and press Enter. It downloads to a file first and does
+fails, it says why and asks you to press Enter to try again. It downloads to a file first and does
 not pipe into `bash`. With a pipe, a failed download gives `bash` empty input, `bash`
 exits 0, and the hook would remove itself.
 
@@ -68,15 +68,24 @@ When setup exits 0, the hook removes itself in two steps:
 When setup fails, the terminal stays open with the exit status, and the hook runs
 again at the next login.
 
-When the download fails, the terminal shows:
+When the download fails, the terminal shows the `wget` exit status. With no network
+(exit 4) it shows:
 
 ```
-Could not download https://blooop.github.io/scripts/setup.
-Connect to the network, then press Enter to try again (Ctrl+C stops).
+Could not download https://blooop.github.io/scripts/setup (wget exit 4).
+No network. Connect to the network (Wi-Fi), then press Enter to try again.
+Ctrl+C stops. Setup then runs again at the next login.
 ```
 
-The hook files stay, and the hook runs again at the next login. The message is the
-same when the network works but the site gives an error.
+The middle line changes with the exit status:
+
+- 8 (the site gave an error answer, for example 404), or 0 with an empty page:
+  `The network works, but the site gave an error. The site can be down for a`
+  `short time: press Enter to try again, or try again later.`
+- 5 (TLS): `The secure connection failed. Check the date and time, then press Enter to try again.`
+- any other status: `Check the network, then press Enter to try again.`
+
+After Ctrl+C the hook files stay, and the hook runs again at the next login.
 
 ## Test the interactive file in the VM
 
