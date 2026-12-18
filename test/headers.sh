@@ -62,12 +62,25 @@ trap 'rm -rf "$tmp"' EXIT
 stubs="$tmp/bin"
 mkdir -p "$stubs"
 log="$tmp/calls.log"
-# Every command that would change the machine logs its arguments and succeeds.
+# stub CMD [RC]: CMD logs its arguments and exits RC (default 0).
+stub() {
+    printf '#!/bin/bash\necho "%s $*" >> "%s"\nexit %s\n' "$1" "$log" "${2:-0}" > "$stubs/$1"
+    chmod +x "$stubs/$1"
+}
+# Every command that would change the machine is a stub.
 for cmd in curl wget zerotier-cli systemctl dpkg apt-get; do
-    printf '#!/bin/bash\necho "%s $*" >> "%s"\n' "$cmd" "$log" > "$stubs/$cmd"
+    stub "$cmd"
 done
-printf '#!/bin/bash\n"$@"\n' > "$stubs/sudo"
-chmod +x "$stubs"/*
+# sudo runs its command, after it exports any leading VAR=value words.
+cat > "$stubs/sudo" <<'EOF_SUDO'
+#!/bin/bash
+while [[ $# -gt 0 && $1 =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
+    export "$1"
+    shift
+done
+"$@"
+EOF_SUDO
+chmod +x "$stubs/sudo"
 
 # run_zt ARGS...: run install_zerotier.sh against the stubs, with a new log.
 run_zt() {
@@ -104,6 +117,17 @@ else
     done
     [ "$ok" -eq 1 ] && pass "zerotier: joins each ID and sets allowDNS=1"
 fi
+
+# dpkg finds no zerotier-systemd-manager: the script installs the .deb.
+stub dpkg 1
+if ! run_zt "$good1"; then
+    fail "zerotier: manager install exits non-zero: $(cat "$tmp/out")"
+elif ! grep -qxE 'apt-get install -y /.*/zerotier-systemd-manager_0\.4\.0_linux_amd64\.deb' "$log"; then
+    fail "zerotier: no apt-get install of the manager .deb: $(cat "$log")"
+else
+    pass "zerotier: installs zerotier-systemd-manager when dpkg does not find it"
+fi
+stub dpkg
 
 # --- login_gcloud.sh --------------------------------------------------------
 home="$tmp/home"
