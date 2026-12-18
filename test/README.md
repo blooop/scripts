@@ -23,13 +23,17 @@ desktop. It saves a screenshot, powers off and takes the qcow2 snapshot
 `run` exits 0 only when the setup script exits 0 and its summary has no failed core
 step.
 
-Everything lives in `~/.cache/setup-vm/` (set `SETUP_VM_DIR` to move it): the ISO,
-`disk.qcow2`, the firmware variables, `serial.log`, `desktop.png` and the `run/`
-results. Nothing goes in the repo.
+The ISO, `disk.qcow2`, the firmware variables, `serial.log`, `desktop.png` and the
+`run/` results all go in `~/.cache/setup-vm/`. Set `SETUP_VM_DIR` to move them.
+Nothing goes in the repo.
 
-Other settings: `SETUP_VM_MEM` (default `8G`), `SETUP_VM_CPUS` (`4`),
-`SETUP_VM_RUN_TIMEOUT` (`3600` s), `SETUP_VM_INSTALL_TIMEOUT` (`5400` s),
-`SETUP_VM_SCRIPT` (the same as `--script`).
+| Variable | Default |
+| --- | --- |
+| `SETUP_VM_MEM` | `8G` |
+| `SETUP_VM_CPUS` | `4` |
+| `SETUP_VM_INSTALL_TIMEOUT` | `5400` s |
+| `SETUP_VM_RUN_TIMEOUT` | `3600` s |
+| `SETUP_VM_SCRIPT` | none, same as `--script` |
 
 ## Host packages
 
@@ -38,8 +42,8 @@ sudo apt install qemu-system-x86 qemu-utils ovmf xorriso python3 curl gpg
 ```
 
 You need no root to run the VM. `vm.sh` uses KVM when your user can write
-`/dev/kvm`, and falls back to TCG (very slow) with a warning. It names any package
-that is missing.
+`/dev/kvm`. Without it, `vm.sh` warns and falls back to TCG, and an install takes
+hours. `vm.sh` names any package that is missing.
 
 ## How it works
 
@@ -49,7 +53,8 @@ that is missing.
   So there is no boot menu to edit and no "continue with autoinstall?" question. The
   install runs in the live session's installer service; no installer window opens.
 - The VM user is `tester`, password `tester`, with automatic login and sudo with no
-  password.
+  password. The power button shuts the VM down with no dialog, so `vm.sh` can stop
+  it cleanly.
 - The guest writes markers that start with `SETUP-VM:` to its serial console.
   `vm.sh` records the console in `~/.cache/setup-vm/serial.log` and waits on
   these markers.
