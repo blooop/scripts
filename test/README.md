@@ -13,6 +13,7 @@ test/vm.sh gui               # open the VM in a window (--reset: from the snapsh
                              #   --iso: boot the installer ISO)
 test/vm.sh gui --autoinstall F   # boot the installer with the autoinstall file F, on a
                              #   disk of its own; see autoinstall/README.md
+test/vm.sh gui --installed   # boot the system that --iso or --autoinstall installed
 test/vm.sh screen F.png      # save the screen of the running VM
 test/vm.sh stop              # stop a VM that this script started
 ```

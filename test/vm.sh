@@ -7,6 +7,7 @@
 #   test/vm.sh gui --iso [F]      boot the installer ISO on a fresh disk of its own
 #                                 (interactive.qcow2); serve F for its URL page
 #   test/vm.sh gui --autoinstall F the same, with F as autoinstall on the kernel line
+#   test/vm.sh gui --installed    boot the system that --iso or --autoinstall installed
 #   test/vm.sh screen F.png       save the screen of the running VM
 #   test/vm.sh stop               stop the VM that this script started
 #
@@ -40,7 +41,7 @@ say() { echo "vm.sh: $*"; }
 die() { echo "vm.sh: ERROR: $*" >&2; exit 1; }
 
 usage() {
-    sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -437,6 +438,7 @@ cmd_gui() {
             [[ -f $file ]] || die "no such file: $file"
             shift 2
             ;;
+        --installed) mode=installed; shift ;;
         "") ;;
         *) die "unknown option for gui: $1" ;;
     esac
@@ -468,6 +470,19 @@ cmd_gui() {
             fi
             say "the VM stops when the installer reboots"
             start_vm "$display" -no-reboot "${extra[@]}"
+            wait "$QEMU_PID" || true
+            QEMU_PID=
+            return 0
+            ;;
+        installed)
+            # The first boot of an interactive install: its disk, its firmware
+            # variables, no ISO. No shared directories: the interactive file has no
+            # VM hook to read them.
+            DISK=$STATE/interactive.qcow2
+            VARS=$STATE/OVMF_VARS.interactive.fd
+            [[ -f $DISK && -f $VARS ]] \
+                || die "no interactive.qcow2 to boot; install one with: test/vm.sh gui --autoinstall F"
+            start_vm "$display"
             wait "$QEMU_PID" || true
             QEMU_PID=
             return 0
