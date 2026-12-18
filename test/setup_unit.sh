@@ -47,6 +47,8 @@ bw() {
 n = os.environ["NOTE"]
 print(json.dumps([{"name": "zerotier networks", "type": 2, "notes": n}] if n else []))'
 }
+# notify-send logs its title, so no real desktop notification goes out.
+notify-send() { printf '%s\n' "$1" >>"$T/notify"; }
 
 # --- header parser
 parse_headers
@@ -251,6 +253,7 @@ check "summary lines" $'ok core sudo\nskip core github-login (unattended)\nfail 
 ) >/dev/null 2>&1
 check "core fail exits 1" 1 "$?"
 check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T/summary")"
+check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
 
 # --- switch_remotes: an HTTPS GitHub origin keeps its owner and repo over SSH
