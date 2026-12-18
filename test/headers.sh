@@ -68,8 +68,25 @@ stub() {
     chmod +x "$stubs/$1"
 }
 # Every command that would change the machine is a stub.
-for cmd in curl wget zerotier-cli systemctl dpkg apt-get; do
+for cmd in zerotier-cli systemctl dpkg apt-get; do
     stub "$cmd"
+done
+cp "$stubs/zerotier-cli" "$tmp/zerotier-cli"
+# fetch_stub CMD: CMD logs its arguments. For the ZeroTier installer URL it
+# prints a script that puts the zerotier-cli stub on PATH.
+fetch_stub() {
+    printf '#!/bin/bash\necho "%s $*" >> "%s"\n' "$1" "$log" > "$stubs/$1"
+    printf '[ "${!#}" = https://install.zerotier.com ] && echo "cp %s %s"\nexit 0\n' \
+        "$tmp/zerotier-cli" "$stubs/zerotier-cli" >> "$stubs/$1"
+    chmod +x "$stubs/$1"
+}
+fetch_stub curl
+fetch_stub wget
+# The only real commands on PATH, so that a removed stub is absent.
+sys="$tmp/sys"
+mkdir -p "$sys"
+for cmd in bash basename chmod cp mktemp rm; do
+    ln -s "$(command -v "$cmd")" "$sys/$cmd"
 done
 # sudo runs its command, after it exports any leading VAR=value words.
 cat > "$stubs/sudo" <<'EOF_SUDO'
@@ -85,7 +102,7 @@ chmod +x "$stubs/sudo"
 # run_zt ARGS...: run install_zerotier.sh against the stubs, with a new log.
 run_zt() {
     : > "$log"
-    PATH="$stubs:$PATH" ./install_zerotier.sh "$@" > "$tmp/out" 2>&1
+    PATH="$stubs:$sys" ./install_zerotier.sh "$@" > "$tmp/out" 2>&1
 }
 
 # --- install_zerotier.sh ----------------------------------------------------
@@ -110,12 +127,13 @@ else
         "zerotier-cli set $good1 allowDNS=1"
         "zerotier-cli join ${good2,,}"
         "zerotier-cli set ${good2,,} allowDNS=1"
+        "systemctl enable --now zerotier-systemd-manager.timer"
     )
     ok=1
     for w in "${want[@]}"; do
         grep -qxF "$w" "$log" || { fail "zerotier: missing call '$w'"; ok=0; }
     done
-    [ "$ok" -eq 1 ] && pass "zerotier: joins each ID and sets allowDNS=1"
+    [ "$ok" -eq 1 ] && pass "zerotier: joins each ID, sets allowDNS=1, enables the DNS bridge"
 fi
 
 # dpkg finds no zerotier-systemd-manager: the script installs the .deb.
@@ -128,6 +146,24 @@ else
     pass "zerotier: installs zerotier-systemd-manager when dpkg does not find it"
 fi
 stub dpkg
+
+# No zerotier-cli: the script runs the ZeroTier installer, with curl or wget.
+for fetch in "curl -fsSL" "wget -qO-"; do
+    fetcher=${fetch%% *}
+    rm "$stubs/zerotier-cli"
+    [ "$fetcher" = wget ] && rm "$stubs/curl"
+    if ! run_zt "$good1"; then
+        fail "zerotier: install with $fetcher exits non-zero: $(cat "$tmp/out")"
+    elif ! grep -qxF "$fetch https://install.zerotier.com" "$log"; then
+        fail "zerotier: no installer fetch with $fetcher: $(cat "$log")"
+    elif ! grep -qxF "zerotier-cli join $good1" "$log"; then
+        fail "zerotier: no join after the install: $(cat "$log")"
+    else
+        pass "zerotier: installs ZeroTier with $fetcher when zerotier-cli is absent"
+    fi
+    cp "$tmp/zerotier-cli" "$stubs/zerotier-cli"
+    fetch_stub curl
+done
 
 # --- login_gcloud.sh --------------------------------------------------------
 home="$tmp/home"
