@@ -27,6 +27,7 @@ hmp_of() {
 }
 mkdir -p "$d/a b"
 expect_out "^screendump \"$d/a b/x.ppm\"\$" hmp_of "$d/a b/x.png"
+expect_out "^screendump \"$d"'/a\\"b\\\\c/x\.ppm"$' hmp_of "$d/a\"b\\c/x.png"
 
 # ppm_rows <ppm> <png>: convert, then print the PNG pixel rows as hex, one per line.
 ppm_rows() {
