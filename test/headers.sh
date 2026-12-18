@@ -153,6 +153,13 @@ else
     fail "gcloud: got '$out'"
 fi
 
+if out=$(HOME="$home" PATH="$nobin" ./login_gcloud.sh --no-launch-browser 2>&1) &&
+    [ "$out" = "gcloud auth login --update-adc --no-launch-browser" ]; then
+    pass "gcloud: passes extra arguments to auth login"
+else
+    fail "gcloud: extra arguments: got '$out'"
+fi
+
 echo
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"
