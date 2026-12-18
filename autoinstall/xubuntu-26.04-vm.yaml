@@ -1,0 +1,105 @@
+#cloud-config
+# Xubuntu 26.04 autoinstall for the TEST VM ONLY. It wipes the whole disk with no
+# question. test/vm.sh serves it to the installer as a NoCloud seed. Never publish it.
+#
+# The user is a throwaway: tester / tester, automatic login, password-less sudo.
+# The first-login hook (written by late-commands) and its result contract are
+# described in test/README.md.
+autoinstall:
+  version: 1
+  locale: en_GB.UTF-8
+  keyboard:
+    layout: gb
+  timezone: Europe/London
+  identity:
+    hostname: setup-vm
+    realname: Tester
+    username: tester
+    # openssl passwd -6 -salt setupvmsalt tester
+    password: "$6$setupvmsalt$.BSBNovdvvJZ2OHMbAMqUWH18lfx.4WrvPURa0Va36BIVcDRxy9gmEAnSp.N3JbixoEe7Uoj4OE7wPNRqwEeg/"
+  storage:
+    layout:
+      name: direct
+  codecs:
+    install: false
+  drivers:
+    install: false
+  updates: security
+  shutdown: poweroff
+  late-commands:
+    - |
+      set -e
+      T=/target
+
+      # Automatic login.
+      mkdir -p $T/etc/lightdm/lightdm.conf.d
+      printf '[Seat:*]\nautologin-user=tester\nautologin-user-timeout=0\n' \
+        > $T/etc/lightdm/lightdm.conf.d/50-setup-vm-autologin.conf
+
+      # Password-less sudo, so SETUP_UNATTENDED=1 never waits for a password.
+      echo 'tester ALL=(ALL) NOPASSWD:ALL' > $T/etc/sudoers.d/50-setup-vm
+      chmod 0440 $T/etc/sudoers.d/50-setup-vm
+
+      # The power button shuts down with no dialog (Xfce asks by default), so
+      # test/vm.sh can power the VM off cleanly over ACPI.
+      PM=$T/etc/xdg/xdg-xubuntu/xfce4/xfconf/xfce-perchannel-xml/xfce4-power-manager.xml
+      if [ -f "$PM" ]; then
+        sed -i 's|<property name="xfce4-power-manager" type="empty">|&\n    <property name="power-button-action" type="uint" value="4"/>|' "$PM"
+      fi
+
+      # Kernel and boot log on the serial console, which test/vm.sh records.
+      sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="console=tty0 console=ttyS0,115200"/' \
+        $T/etc/default/grub
+      curtin in-target --target=$T -- update-grub
+      # The hook writes its markers to the serial console.
+      curtin in-target --target=$T -- usermod -aG dialout tester
+
+      # The shares from test/vm.sh run: the working tree (read-only) and the run dir.
+      mkdir -p $T/mnt/scripts $T/mnt/setup-run
+      cat >> $T/etc/fstab <<'EOF'
+      scripts   /mnt/scripts   9p trans=virtio,version=9p2000.L,msize=262144,ro,nofail,x-systemd.automount 0 0
+      setup_run /mnt/setup-run 9p trans=virtio,version=9p2000.L,msize=262144,nofail,x-systemd.automount 0 0
+      EOF
+
+      cat > $T/usr/local/bin/setup-vm-hook <<'EOF'
+      #!/bin/bash
+      # First-login hook of the test VM. Contract: test/README.md.
+      serial() { echo "SETUP-VM: $*" > /dev/ttyS0 2>/dev/null || true; }
+      serial "desktop reached user=$USER"
+      run=/mnt/setup-run
+      if [ ! -e "$run/request" ]; then
+        echo "No run requested (test/vm.sh run shares $run). Nothing to do."
+        exit 0
+      fi
+      tree=$HOME/projects/scripts
+      rm -rf "$tree" && mkdir -p "$tree"
+      tar -C /mnt/scripts --exclude=./.git -cf - . | tar -C "$tree" -xf -
+      entry=$tree/setup.sh
+      [ -f "$run/entry.sh" ] && entry=$run/entry.sh
+      serial "setup start entry=$entry"
+      cd "$tree" || exit 1
+      SETUP_UNATTENDED=1 SETUP_SUMMARY_FILE=$run/summary \
+        bash "$entry" 2>&1 | tee "$run/output.log"
+      rc=${PIPESTATUS[0]}
+      cp -a "$HOME/.local/state/setup" "$run/state" 2>/dev/null
+      echo "$rc" > "$run/exit-status"
+      serial "setup exit=$rc"
+      if [ "$rc" -eq 0 ]; then
+        # Remove the hook: a per-user override, then the system file.
+        mkdir -p "$HOME/.config/autostart"
+        printf '[Desktop Entry]\nHidden=true\n' > "$HOME/.config/autostart/setup.desktop"
+        sudo -n rm -f /etc/xdg/autostart/setup.desktop
+      fi
+      exit "$rc"
+      EOF
+      chmod 0755 $T/usr/local/bin/setup-vm-hook
+
+      cat > $T/etc/xdg/autostart/setup.desktop <<'EOF'
+      [Desktop Entry]
+      Type=Application
+      Name=Laptop setup
+      Exec=xfce4-terminal --title=setup --hold -x /usr/local/bin/setup-vm-hook
+      X-GNOME-Autostart-enabled=true
+      EOF
+
+      echo "SETUP-VM: install finished" > /dev/ttyS0 || true
