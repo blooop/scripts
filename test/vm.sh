@@ -76,10 +76,12 @@ check_host() {
         die "missing on the host: ${missing[*]}
   On Ubuntu: sudo apt install qemu-system-x86 qemu-utils ovmf xorriso python3 curl gpg"
     fi
-    if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    local kvm=${KVM_DEV:-/dev/kvm}
+    if [[ -r $kvm && -w $kvm ]]; then
         ACCEL=(-accel kvm -cpu host)
     else
-        say "WARNING: /dev/kvm is not usable, falling back to TCG. Expect an install of hours."
+        say "WARNING: $kvm is not usable, falling back to TCG. Expect an install of hours.
+  Raise SETUP_VM_INSTALL_TIMEOUT (now ${INSTALL_TIMEOUT}s) and SETUP_VM_RUN_TIMEOUT (now ${RUN_TIMEOUT}s) to match."
         ACCEL=(-accel tcg -cpu max)
     fi
 }
