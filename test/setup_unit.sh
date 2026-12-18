@@ -297,6 +297,25 @@ calls() { # calls <function...>: run it in a subshell, print the logged calls
 }
 UNATTENDED=0 MODE=apps RUN_ITEMS=(install_zerotier.sh login_x.sh)
 check "attended login: zerotier once, via zt_join" $'bw_unlock \nzt_join \nrun_script login_x.sh' "$(calls login_phase)"
+fullogin() { # fullogin <chrome 0|1>: attended full-mode login_phase, GitHub login fails; print rc|calls|summary
+    local bin=$T/fullogin-bin
+    rm -rf "$bin" && mkdir -p "$bin"
+    (($1)) && printf '#!/bin/sh\n' >"$bin/google-chrome" && chmod +x "$bin/google-chrome"
+    : >"$T/calls"
+    (
+        UNATTENDED=0 MODE=full RUN_ITEMS=() STEPS=() LOG=/dev/null SETUP_SUMMARY_FILE=$T/summary CHOSEN=0 PATH=$bin
+        chrome_signin() { echo chrome_signin >>"$T/calls"; }
+        github_login() { echo github_login >>"$T/calls"; return 1; }
+        notify-send() { :; }
+        trap finish EXIT
+        login_phase
+    ) >/dev/null 2>&1
+    echo "rc=$?|$(paste -sd, "$T/calls")|$(paste -sd, "$T/summary")"
+}
+check "attended full login: a failed GitHub login stops the run" \
+    "rc=1|chrome_signin,github_login|ok optional chrome-signin,fail core github-login" "$(fullogin 1)"
+check "attended full login: no Chrome, no sign-in" \
+    "rc=1|github_login|fail core github-login" "$(fullogin 0)"
 RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive)
 check "app phase skips login items and zerotier" "run_script b.sh" "$(calls app_phase)"
 CHEZMOI_SRC=$T/chezmoi GITHUB_OK=1
