@@ -438,6 +438,12 @@ zt_join() {
     sudo zerotier-cli info 2>/dev/null || true
 }
 
+# A login-stage script that runs as it is. gdrive is built in, and
+# install_zerotier.sh needs its network IDs (zt_join), so neither counts.
+login_script() {
+    [[ ${STAGE[$1]} == login && $1 != gdrive && $1 != install_zerotier.sh ]]
+}
+
 login_phase() {
     local item
     if ! attended; then
@@ -446,7 +452,7 @@ login_phase() {
         planned gdrive && step skip optional "gdrive-login (unattended)"
         planned install_zerotier.sh && step skip optional "install_zerotier.sh (unattended: no network ID)"
         for item in "${RUN_ITEMS[@]}"; do
-            [[ ${STAGE[$item]} == login && $item != gdrive ]] && step skip optional "$item (unattended)"
+            login_script "$item" && step skip optional "$item (unattended)"
         done
         return 0
     fi
@@ -462,7 +468,7 @@ login_phase() {
     planned gdrive && run_step optional gdrive-login gdrive_login
     planned install_zerotier.sh && run_step optional install_zerotier.sh zt_join
     for item in "${RUN_ITEMS[@]}"; do
-        [[ ${STAGE[$item]} == login && $item != gdrive ]] && run_step optional "$item" run_script "$item"
+        login_script "$item" && run_step optional "$item" run_script "$item"
     done
     return 0
 }

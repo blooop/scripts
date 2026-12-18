@@ -29,7 +29,7 @@ printf '#!/bin/bash\n# setup: Log in to a thing\n# setup-stage: login\n' >"$T/re
 printf '#!/bin/bash\n# no header\n' >"$T/repo/plain.sh"
 { printf '#!/bin/bash\n'; for _ in $(seq 10); do echo '#'; done; echo '# setup: too late'; } >"$T/repo/late.sh"
 printf '#!/bin/bash\n# setup: Chrome\n' >"$T/repo/install_chrome.sh"
-printf '#!/bin/bash\n# setup: ZeroTier\n' >"$T/repo/install_zerotier.sh"
+printf '#!/bin/bash\n# setup: ZeroTier\n# setup-stage: login\n' >"$T/repo/install_zerotier.sh"
 printf '#!/bin/bash\n# setup: not me\n' >"$T/repo/setup.sh"
 
 export SETUP_DIR=$T/repo CHOICES_FILE=$T/choices SETUP_TTY=/dev/null SETUP_UNATTENDED=1
@@ -95,6 +95,13 @@ check "planned" "yes no" "$(planned c.sh && echo yes) $(planned gdrive || echo n
 whiptail() { return 1; }
 choose_items
 check "cancel fails the menu" 1 "$?"
+
+# --- unattended login phase: each login item is skipped once, ZeroTier included
+RUN_ITEMS=(login_x.sh install_zerotier.sh gdrive b.sh) STEPS=()
+SETUP_UNATTENDED=1 UNATTENDED=1
+login_phase >/dev/null
+check "unattended login skips" "skip optional chrome-signin (unattended)|skip core github-login (unattended)|skip optional gdrive-login (unattended)|skip optional install_zerotier.sh (unattended: no network ID)|skip optional login_x.sh (unattended)" "$(IFS='|'; echo "${STEPS[*]}")"
+SETUP_UNATTENDED=0 UNATTENDED=0
 
 # --- ZeroTier note parser
 note=$'home 0123456789ABCDEF\nlab 1111111111111111\n\nbad\nx 123\ntwo words 2222222222222222\nlab2 333333333333333g\n'
