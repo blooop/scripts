@@ -538,6 +538,19 @@ if command -v script >/dev/null; then
     out=$(PIPE_LINES=$cut oneliner pipe)
     check "one-liner, script cut off before its end: runs nothing" "0 git=0" \
         "$(grep -c 'setup.sh ran' <<<"$out") $(tail -1 <<<"$out" | sed 's/.* //')"
+    FC=$T/fresh
+    mkdir -p "$FC/bin" "$FC/home"
+    cat >"$FC/bin/git" <<EOF
+#!/bin/sh
+echo "git \$*" >>"$FC/git.log"
+[ "\$1" = clone ] || exit 0
+mkdir -p "\$3"
+cp "$OL/home/projects/scripts/setup.sh" "\$3/"
+EOF
+    chmod +x "$FC/bin/git"
+    check "one-liner, no clone yet: clones over HTTPS, then runs setup.sh" \
+        "git clone https://github.com/blooop/scripts.git $FC/home/projects/scripts|setup.sh ran: args=apps unattended= stdin=tty" \
+        "$(oneliner tty "HOME=$FC/home" "PATH=$FC/bin:$PATH" >"$FC/out"; cat "$FC/git.log")|$(grep 'setup.sh ran' "$FC/out")"
 else
     echo "SKIP one-liner tty check: no script(1)"
 fi
