@@ -213,6 +213,31 @@ for fetch in "curl -fsSL" "wget -qO-"; do
     fetch_stub curl
 done
 
+# --- install_antigravity.sh -------------------------------------------------
+for cmd in mkdir gpg tee apt; do
+    stub "$cmd"
+done
+keyring=/etc/apt/keyrings/antigravity-repo-key.gpg
+# run_ag: run install_antigravity.sh against the stubs, with a new log.
+run_ag() {
+    : > "$log"
+    PATH="$stubs:$sys" ./install_antigravity.sh > "$tmp/out" 2>&1
+}
+
+stub curl 22
+if run_ag; then fail "antigravity: a failed key fetch exits 0"
+elif grep -q '^gpg ' "$log"; then fail "antigravity: a failed key fetch still runs gpg: $(cat "$log")"
+elif grep -q '^apt ' "$log"; then fail "antigravity: a failed key fetch still runs apt: $(cat "$log")"
+else pass "antigravity: a failed key fetch stops before gpg writes the keyring"; fi
+fetch_stub curl
+
+if ! run_ag; then fail "antigravity: exits non-zero: $(cat "$tmp/out")"
+elif ! grep -qxE "gpg --dearmor --yes -o $keyring /.+" "$log"; then
+    fail "antigravity: no gpg --dearmor of the fetched key: $(cat "$log")"
+elif ! grep -qxF "apt install -y antigravity" "$log"; then
+    fail "antigravity: no apt install: $(cat "$log")"
+else pass "antigravity: dearmors the fetched key and installs"; fi
+
 # --- login_gcloud.sh --------------------------------------------------------
 home="$tmp/home"
 mkdir -p "$home"
