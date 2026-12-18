@@ -2,7 +2,8 @@
 # setup.sh: take a fresh Xubuntu 26.04 install to a working machine.
 #
 #   setup.sh        full run: questions first, then logins, dotfiles and apps
-#   setup.sh apps   show the menu only, and run the items that are newly ticked
+#   setup.sh apps   show the menu only, and run the ticked items that have not
+#                   yet installed ok
 #
 # All questions come in the first minutes. After the logins the run needs no input.
 #
@@ -20,7 +21,7 @@
 #   SETUP_DOTFILES_REF    dotfiles branch to use (default: the repo's default branch)
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
 #
-# Files: answers in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
+# Files: answers and the items that installed ok in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
 
 # $TTY is a terminal, so reading and writing it in one command is fine.
 # shellcheck disable=SC2094
@@ -42,7 +43,7 @@ export PATH="$HOME/.pixi/bin:$PATH"
 
 declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=()
 declare -A DESC=() DEF=() STAGE=() TICK=() CH=()
-PROFILE="" SUDO_PID="" GITHUB_OK=0
+PROFILE="" SUDO_PID="" GITHUB_OK=0 CHOSEN=0
 
 # Tools that the dotfiles pixi manifest provides. Before the dotfiles exist,
 # `pixi exec` runs them from a cache, so nothing installs them a second way.
@@ -84,6 +85,7 @@ run_step() {
 finish() {
     local rc=$? line status mark text="" failed=0
     [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
+    ((CHOSEN)) && record_done
     for line in "${STEPS[@]}"; do
         [[ $line == "fail core "* ]] && failed=1
     done
@@ -121,6 +123,23 @@ save_choices() {
     for key in $(printf '%s\n' "${!CH[@]}" | sort); do
         printf '%s=%s\n' "$key" "${CH[$key]}"
     done >"$CHOICES_FILE"
+}
+
+# An item's last step: gdrive ends with its mount, every other item with its own name.
+item_ok() {
+    if [[ $1 == gdrive ]]; then has_step "ok optional gdrive-mount"; else has_step "ok optional $1"; fi
+}
+
+# done= lists the ticked items that installed ok, in this run or an earlier one.
+# An item that is unticked leaves the list, so ticking it again runs it again.
+record_done() {
+    local item done=""
+    for item in "${ITEMS[@]}"; do
+        [[ -n ${TICK[$item]:-} ]] || continue
+        if in_list "$item" "${CH[done]:-}" || item_ok "$item"; then done+=" $item"; fi
+    done
+    CH[done]=${done# }
+    save_choices
 }
 
 has_step() {
@@ -194,13 +213,14 @@ choose_items() {
     CH[on]=${on# } CH[off]=${off# }
 }
 
-# The items this run works on: all ticked ones, or (apps mode) only the newly ticked.
+# plan_items <full|apps> <done list>: the items this run works on: all ticked
+# ones, or (apps mode) the ticked ones that are not done.
 plan_items() {
-    local mode=$1 before=$2 item
+    local mode=$1 done=$2 item
     RUN_ITEMS=()
     for item in "${ITEMS[@]}"; do
         [[ -n ${TICK[$item]:-} ]] || continue
-        [[ $mode == apps ]] && in_list "$item" "$before" && continue
+        [[ $mode == apps ]] && in_list "$item" "$done" && continue
         RUN_ITEMS+=("$item")
     done
 }
@@ -553,14 +573,14 @@ main() {
 
     run_step core sudo sudo_keepalive
     load_choices
-    local before=${CH[on]:-}
     if [[ $MODE == full ]]; then
         run_step core profile choose_profile
         run_step core hostname check_hostname
     fi
     parse_headers
     run_step core menu choose_items
-    plan_items "$MODE" "$before"
+    plan_items "$MODE" "${CH[done]:-}"
+    CHOSEN=1
     save_choices
 
     if [[ $MODE == full ]]; then

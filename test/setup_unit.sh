@@ -96,6 +96,30 @@ whiptail() { return 1; }
 choose_items
 check "cancel fails the menu" 1 "$?"
 
+# --- apps mode retries what did not install ok: done= holds only the ok items
+(
+    TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CH[done]="a.sh b.sh" CHOSEN=1
+    STEPS=("ok optional c.sh" "fail optional login_x.sh" "ok optional gdrive-login" "fail optional gdrive-mount")
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: ok items only, unticked dropped" "b.sh c.sh" "${CH[done]:-}"
+TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1)
+plan_items apps "${CH[done]:-}"
+check "apps: failed items run again" "login_x.sh gdrive" "${RUN_ITEMS[*]}"
+(
+    STEPS=("ok optional login_x.sh" "ok optional gdrive-mount") CHOSEN=1
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: login item and gdrive mount" "b.sh c.sh login_x.sh gdrive" "${CH[done]:-}"
+(
+    TICK=() STEPS=("fail core sudo")
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: kept when the run stops before the menu" "b.sh c.sh login_x.sh gdrive" "${CH[done]:-}"
+
 # --- unattended login phase: each login item is skipped once, ZeroTier included
 RUN_ITEMS=(login_x.sh install_zerotier.sh gdrive b.sh) STEPS=()
 SETUP_UNATTENDED=1 UNATTENDED=1
