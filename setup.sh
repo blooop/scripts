@@ -281,8 +281,9 @@ sudo_keepalive() {
 
 install_prereqs() {
     # git and curl: the one-liner installs git, but not every route runs it, and
-    # many install scripts use curl.
-    sudo apt-get update && sudo apt-get install -y git curl
+    # many install scripts use curl. python3: bw_field parses bw's JSON with it,
+    # and a minimal Ubuntu image has none.
+    sudo apt-get update && sudo apt-get install -y git curl python3
 }
 
 install_pixi() {
