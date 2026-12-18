@@ -16,6 +16,13 @@ touch -d '+1 min' "$SETUP_VM_DIR/boot/vmlinuz"
 echo snapshot-disk > "$SETUP_VM_DIR/disk.qcow2"
 printf '#cloud-config\nautoinstall:\n  version: 1\n' > "$UNIT_TMP/ai.yaml"
 
+mv "$iso" "$iso.away"
+: > "$UNIT_TMP/stub.log"
+expect_exit 1 bash "$VM_SH" gui --autoinstall "$UNIT_TMP/ai.yaml"
+expect_out 'no ISO' bash "$VM_SH" gui --autoinstall "$UNIT_TMP/ai.yaml"
+if [[ -s $UNIT_TMP/stub.log ]]; then fail "no ISO, but it ran: $(cat "$UNIT_TMP/stub.log")"; else pass "no ISO: it runs no qemu"; fi
+mv "$iso.away" "$iso"
+
 expect_exit 1 bash "$VM_SH" gui --autoinstall
 expect_out 'no such file' bash "$VM_SH" gui --autoinstall /nonexistent
 
