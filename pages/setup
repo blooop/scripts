@@ -10,25 +10,23 @@
 # Everything is in main(), so bash reads the whole script before it runs a
 # command: under `wget | bash` the script is stdin, and a command that reads
 # stdin would eat the rest of it.
-
 #
 # setup.sh asks its questions on the terminal. With no terminal the one-liner
-# stops at once and says what to do, unless SETUP_UNATTENDED=1 asks for a run
-# with no questions:  wget -qO- .../setup | SETUP_UNATTENDED=1 bash
+# stops at once, before it changes anything, and says what to do. It has no
+# unattended mode: an unattended run starts setup.sh from a clone (see the
+# header of setup.sh). This file names no test-VM setting; pages/check.sh
+# rejects a page that does.
 
 main() {
     set -euo pipefail
-    local dir=$HOME/projects/scripts input=/dev/tty
-    if [ "${SETUP_UNATTENDED:-0}" = 1 ]; then
-        input=/dev/null
-    elif ! { : </dev/tty; } 2>/dev/null; then
+    local dir=$HOME/projects/scripts
+    if ! { : </dev/tty; } 2>/dev/null; then
         cat >&2 <<'EOF'
 setup: there is no terminal, and setup.sh asks its questions on the terminal.
 Open a terminal window and run the one-liner there:
     wget -qO- https://blooop.github.io/scripts/setup | bash
-For a run with no questions (the saved or default menu answers, no logins), set
-SETUP_UNATTENDED=1:
-    wget -qO- https://blooop.github.io/scripts/setup | SETUP_UNATTENDED=1 bash
+For a run with no questions, clone https://github.com/blooop/scripts and run
+setup.sh as its header says.
 EOF
         exit 1
     fi
@@ -43,7 +41,7 @@ EOF
         git clone https://github.com/blooop/scripts.git "$dir" </dev/null
     fi
     cd "$dir"
-    exec bash ./setup.sh "$@" <"$input"
+    exec bash ./setup.sh "$@" </dev/tty
 }
 
 main "$@"

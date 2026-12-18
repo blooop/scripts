@@ -411,9 +411,11 @@ oneliner() { # oneliner <tty|notty> [VAR=value...]: run pages/setup, print rc, o
 out=$(oneliner notty)
 check "one-liner, no tty: fails at once, before git" "rc=1 git=0" "$(tail -1 <<<"$out")"
 check "one-liner, no tty: says what to do" "1 1" \
-    "$(grep -c '^Open a terminal window and run the one-liner there' <<<"$out") $(grep -c '| SETUP_UNATTENDED=1 bash$' <<<"$out")"
-check "one-liner, no tty, SETUP_UNATTENDED=1: runs setup.sh with no input" \
-    $'setup.sh ran: args=apps unattended=1 stdin=/dev/null\nrc=0 git=1' "$(oneliner notty SETUP_UNATTENDED=1)"
+    "$(grep -c '^Open a terminal window and run the one-liner there' <<<"$out") $(grep -c '^For a run with no questions, clone' <<<"$out")"
+check "one-liner, no tty: no unattended run, even when asked" "rc=1 git=0" \
+    "$(oneliner notty SETUP_UNATTENDED=1 | tail -1)"
+check "one-liner names no test-VM setting (pages/check.sh rejects it)" 0 \
+    "$(grep -cE 'SETUP_UNATTENDED|NOPASSWD|setup-vm' "$HERE/../pages/setup")"
 if command -v script >/dev/null; then
     check "one-liner, tty: setup.sh reads the terminal" \
         "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner tty | grep 'setup.sh ran')"
