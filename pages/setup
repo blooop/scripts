@@ -11,9 +11,27 @@
 # command: under `wget | bash` the script is stdin, and a command that reads
 # stdin would eat the rest of it.
 
+#
+# setup.sh asks its questions on the terminal. With no terminal the one-liner
+# stops at once and says what to do, unless SETUP_UNATTENDED=1 asks for a run
+# with no questions:  wget -qO- .../setup | SETUP_UNATTENDED=1 bash
+
 main() {
     set -euo pipefail
-    local dir=$HOME/projects/scripts
+    local dir=$HOME/projects/scripts input=/dev/tty
+    if [ "${SETUP_UNATTENDED:-0}" = 1 ]; then
+        input=/dev/null
+    elif ! { : </dev/tty; } 2>/dev/null; then
+        cat >&2 <<'EOF'
+setup: there is no terminal, and setup.sh asks its questions on the terminal.
+Open a terminal window and run the one-liner there:
+    wget -qO- https://blooop.github.io/scripts/setup | bash
+For a run with no questions (the saved or default menu answers, no logins), set
+SETUP_UNATTENDED=1:
+    wget -qO- https://blooop.github.io/scripts/setup | SETUP_UNATTENDED=1 bash
+EOF
+        exit 1
+    fi
     if ! command -v git >/dev/null; then
         sudo apt-get update </dev/null
         sudo apt-get install -y git </dev/null
@@ -25,7 +43,7 @@ main() {
         git clone https://github.com/blooop/scripts.git "$dir" </dev/null
     fi
     cd "$dir"
-    exec bash ./setup.sh "$@" </dev/tty
+    exec bash ./setup.sh "$@" <"$input"
 }
 
 main "$@"

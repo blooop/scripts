@@ -341,5 +341,41 @@ check "sudo: unattended with no NOPASSWD fails, asks nothing" "rc=1 prompts=0" "
 check "sudo: attended with no cached login asks once" "rc=0 prompts=1" "$(keepalive 0 0)"
 check "sudo: attended with NOPASSWD asks nothing" "rc=0 prompts=0" "$(keepalive 0 1)"
 
+# --- the one-liner (pages/setup) with and without a terminal. Stubs: git on
+# PATH, and an existing clone whose setup.sh only reports how it was started.
+OL=$T/oneliner
+mkdir -p "$OL/bin" "$OL/home/projects/scripts/.git"
+printf '#!/bin/sh\necho "git $*" >>"%s/git.log"\n' "$OL" >"$OL/bin/git"
+chmod +x "$OL/bin/git"
+cat >"$OL/home/projects/scripts/setup.sh" <<'EOF'
+if [ -t 0 ]; then in=tty; else in=$(readlink /proc/self/fd/0); fi
+echo "setup.sh ran: args=$* unattended=${SETUP_UNATTENDED:-} stdin=$in"
+EOF
+oneliner() { # oneliner <tty|notty> [VAR=value...]: run pages/setup, print rc, output and the git calls
+    local mode=$1
+    shift
+    : >"$OL/git.log"
+    local cmd=(env -u SETUP_UNATTENDED "HOME=$OL/home" "PATH=$OL/bin:$PATH" "$@" bash "$HERE/../pages/setup" apps)
+    if [[ $mode == tty ]]; then
+        # script gives the command a new terminal; its output has CR LF.
+        script -qec "$(printf '%q ' "${cmd[@]}")" /dev/null </dev/null 2>&1 | tr -d '\r'
+    else
+        setsid -w "${cmd[@]}" </dev/null 2>&1
+    fi
+    echo "rc=${PIPESTATUS[0]} git=$(wc -l <"$OL/git.log")"
+}
+out=$(oneliner notty)
+check "one-liner, no tty: fails at once, before git" "rc=1 git=0" "$(tail -1 <<<"$out")"
+check "one-liner, no tty: says what to do" "1 1" \
+    "$(grep -c '^Open a terminal window and run the one-liner there' <<<"$out") $(grep -c '| SETUP_UNATTENDED=1 bash$' <<<"$out")"
+check "one-liner, no tty, SETUP_UNATTENDED=1: runs setup.sh with no input" \
+    $'setup.sh ran: args=apps unattended=1 stdin=/dev/null\nrc=0 git=1' "$(oneliner notty SETUP_UNATTENDED=1)"
+if command -v script >/dev/null; then
+    check "one-liner, tty: setup.sh reads the terminal" \
+        "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner tty | grep 'setup.sh ran')"
+else
+    echo "SKIP one-liner tty check: no script(1)"
+fi
+
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))
