@@ -16,6 +16,8 @@
 #                         the Chrome sign-in, Bitwarden and every login
 #   SETUP_SUMMARY_FILE    also write one line per step here: <ok|fail|skip> <core|optional> <name>
 #   SETUP_PROFILE         chezmoi profile when no question is asked (default: personal)
+#   SETUP_DOTFILES_REPO   dotfiles repo to clone (default: https://github.com/blooop/dotfiles)
+#   SETUP_DOTFILES_REF    dotfiles branch to use (default: the repo's default branch)
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
 #
 # Files: answers in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
@@ -29,7 +31,8 @@ STATE_DIR=${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/setup}
 TTY=${SETUP_TTY:-/dev/tty}
 UNATTENDED=${SETUP_UNATTENDED:-0}
 REPO_SSH_URL=git@github.com:blooop/scripts.git
-DOTFILES_URL=${SETUP_DOTFILES_URL:-https://github.com/blooop/dotfiles}
+DOTFILES_URL=${SETUP_DOTFILES_REPO:-https://github.com/blooop/dotfiles}
+DOTFILES_REF=${SETUP_DOTFILES_REF:-}
 DOTFILES_SSH_URL=git@github.com:blooop/dotfiles.git
 CHEZMOI_SRC=$HOME/.local/share/chezmoi
 BW_DRIVE_ITEM="rclone gdrive oauth"
@@ -466,38 +469,24 @@ login_phase() {
 
 # --- dotfiles, apps, remote ---------------------------------------------------
 
-# Without a GitHub login the SSH-only chezmoi externals cannot clone, and chezmoi
-# stops at the first one that fails. Then a shim adds --exclude=externals to
-# `chezmoi init` and `chezmoi apply`, and the summary says so.
-chezmoi_shim() {
-    local dir=$1 real
-    [[ -x $HOME/.pixi/bin/chezmoi ]] || pixi global install chezmoi || return 1
-    real=$HOME/.pixi/bin/chezmoi
-    cat >"$dir/chezmoi" <<EOF
-#!/bin/sh
-case "\$1" in init|apply|update) exec "$real" "\$@" --exclude=externals ;; esac
-exec "$real" "\$@"
-EOF
-    chmod +x "$dir/chezmoi"
-}
-
+# Without a GitHub login, the dotfiles' SSH-only chezmoi externals cannot
+# clone. The dotfiles must treat them as non-fatal; BatchMode makes an SSH
+# host-key or password question fail at once, so it cannot hang the run.
 dotfiles() {
-    local url=$DOTFILES_URL shim="" rc=0
+    local url=$DOTFILES_URL
+    # The dotfiles' install.sh pulls and applies this clone, so it stays a real
+    # git checkout. A chosen repo or branch is cloned over HTTPS, as given.
     if [[ ! -d $CHEZMOI_SRC/.git ]]; then
-        ((GITHUB_OK)) && [[ -z ${SETUP_DOTFILES_URL:-} ]] && url=$DOTFILES_SSH_URL
+        ((GITHUB_OK)) && [[ -z ${SETUP_DOTFILES_REPO:-}$DOTFILES_REF ]] && url=$DOTFILES_SSH_URL
         rm -rf "$CHEZMOI_SRC"
-        GIT_TERMINAL_PROMPT=0 git clone "$url" "$CHEZMOI_SRC" || return 1
+        GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC" ||
+            return 1
+    elif [[ -n $DOTFILES_REF ]]; then
+        GIT_TERMINAL_PROMPT=0 git -C "$CHEZMOI_SRC" fetch origin "$DOTFILES_REF" &&
+            git -C "$CHEZMOI_SRC" checkout "$DOTFILES_REF" || return 1
     fi
-    if ((!GITHUB_OK)); then
-        shim=$(mktemp -d)
-        chezmoi_shim "$shim" || return 1
-    fi
-    # BatchMode: an SSH host-key or password question must fail, not hang the run.
-    (cd "$HOME" && PATH="${shim:+$shim:}$PATH" GIT_TERMINAL_PROMPT=0 \
-        GIT_SSH_COMMAND="ssh -o BatchMode=yes" CHEZMOI_PROFILE="$PROFILE" \
-        bash "$CHEZMOI_SRC/install.sh") || rc=$?
-    [[ -n $shim ]] && rm -rf "$shim"
-    return "$rc"
+    (cd "$HOME" && GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" \
+        CHEZMOI_PROFILE="$PROFILE" bash "$CHEZMOI_SRC/install.sh")
 }
 
 gdrive_mount() {
