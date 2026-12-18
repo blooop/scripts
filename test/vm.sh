@@ -100,17 +100,28 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# mem_mib <size>: print a QEMU -m size (plain number = MiB, or an M or G suffix) in MiB.
+mem_mib() {
+    local size=$1
+    [[ $size =~ ^([0-9]+)([MmGg]?)$ ]] \
+        || die "SETUP_VM_MEM='$size' is not a size; use MiB (4096) or a whole number with M or G (4096M, 8G)"
+    case ${BASH_REMATCH[2]} in
+        [Gg]) echo $((10#${BASH_REMATCH[1]} * 1024)) ;;
+        *) echo $((10#${BASH_REMATCH[1]})) ;;
+    esac
+}
+
 # start_vm <display> [extra qemu args...]: start QEMU in the background, record its pid.
 start_vm() {
     local display=$1; shift
-    local mem_gb=${MEM%G}
-    local avail
-    avail=$(awk '/MemAvailable/ {print int($2/1048576)}' /proc/meminfo)
-    ((avail > mem_gb + 2)) || die "only ${avail} GB of RAM free; the VM needs $MEM. Set SETUP_VM_MEM lower."
+    local mib avail
+    mib=$(mem_mib "$MEM") || exit 1
+    avail=$(awk '/MemAvailable/ {print int($2/1024)}' "${MEMINFO:-/proc/meminfo}")
+    ((avail > mib + 2048)) || die "only ${avail} MiB of RAM free; the VM needs ${mib} MiB plus 2048 for the host. Set SETUP_VM_MEM lower."
     rm -f "$MON"
     : > "$SERIAL"
     qemu-system-x86_64 \
-        -name setup-vm -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m "$MEM" \
+        -name setup-vm -machine q35 "${ACCEL[@]}" -smp "$CPUS" -m "$mib" \
         -drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE" \
         -drive if=pflash,format=raw,unit=1,file="$VARS" \
         -drive file="$DISK",if=virtio,format=qcow2,cache=unsafe,discard=unmap \
