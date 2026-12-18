@@ -252,7 +252,20 @@ shutdown_vm() {
     QEMU_PID=
 }
 
-has_snapshot() { [[ -f $DISK ]] && qemu-img snapshot -l "$DISK" 2>/dev/null | grep -qw "$SNAP"; }
+# has_snapshot: the disk has a snapshot whose tag is exactly $SNAP. The JSON
+# from `qemu-img info` names each tag; a word match on the table would also
+# take "just-installed-old". No pipe into a reader that can stop early: under
+# pipefail that fails the writer with SIGPIPE (shellcheck SC2337).
+has_snapshot() {
+    local info
+    [[ -f $DISK ]] || return 1
+    info=$(qemu-img info --output=json "$DISK" 2>/dev/null) || return 1
+    python3 -c '
+import json, sys
+snaps = json.loads(sys.argv[2]).get("snapshots") or []
+sys.exit(0 if any(s.get("name") == sys.argv[1] for s in snaps) else 1)
+' "$SNAP" "$info" 2>/dev/null
+}
 
 # ─── install ───────────────────────────────────────────────────────────────────
 cmd_install() {
