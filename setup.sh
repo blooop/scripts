@@ -270,8 +270,18 @@ check_hostname() {
 
 # --- core installs ------------------------------------------------------------
 
+# `sudo -v` asks for a password unless EVERY sudoers rule for the user is
+# NOPASSWD (sudo's verifypw=all). A NOPASSWD rule for a user who is also in
+# group sudo still asks. So try a command with no password first, and never
+# ask when unattended: a question there waits for ever.
 sudo_keepalive() {
-    sudo -v || return 1
+    if ! sudo -n true 2>/dev/null; then
+        if ! attended; then
+            warn "an unattended run needs sudo with no password"
+            return 1
+        fi
+        sudo -v || return 1
+    fi
     (while kill -0 "$$" 2>/dev/null; do
         sudo -n -v 2>/dev/null
         sleep 50

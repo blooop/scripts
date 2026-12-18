@@ -264,5 +264,31 @@ check "dotfiles: a chosen ref clones HTTPS" "git clone --branch x $DOTFILES_URL 
 check "dotfiles: a chosen repo is used as given" "git clone https://example.com/d $CHEZMOI_SRC" \
     "$(SETUP_DOTFILES_REPO=https://example.com/d DOTFILES_URL=https://example.com/d calls dotfiles)"
 
+# --- sudo: `sudo -v` asks for a password unless every sudoers rule for the user
+# is NOPASSWD (verifypw=all), so a NOPASSWD rule plus group sudo still prompts.
+# The stub acts like that: `-n true` passes only with NOPW=1, a bare `-v` prompts.
+keepalive() { # keepalive <unattended 0|1> <nopw 0|1>: print rc and the asking calls
+    (
+        UNATTENDED=$1 NOPW=$2
+        : >"$T/sudo"
+        sudo() {
+            echo "sudo $*" >>"$T/sudo"
+            case "$*" in
+                "-n true") ((NOPW)) ;;
+                "-n -v") return 1 ;;
+                "-v") return 0 ;; # a prompt the user answers
+            esac
+        }
+        rc=0
+        sudo_keepalive || rc=$?
+        [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
+        echo "rc=$rc prompts=$(grep -cx 'sudo -v' "$T/sudo")"
+    ) 2>/dev/null
+}
+check "sudo: unattended with NOPASSWD asks nothing" "rc=0 prompts=0" "$(keepalive 1 1)"
+check "sudo: unattended with no NOPASSWD fails, asks nothing" "rc=1 prompts=0" "$(keepalive 1 0)"
+check "sudo: attended with no cached login asks once" "rc=0 prompts=1" "$(keepalive 0 0)"
+check "sudo: attended with NOPASSWD asks nothing" "rc=0 prompts=0" "$(keepalive 0 1)"
+
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))
