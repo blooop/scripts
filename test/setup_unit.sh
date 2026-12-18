@@ -408,6 +408,7 @@ HN=$T/hostname
 mkdir -p "$HN/bin"
 cat >"$HN/bin/hostnamectl" <<EOF
 #!/bin/sh
+[ -e "$HN/hostnamectl-fails" ] && exit 1
 [ "\$1" = set-hostname ] && echo "\$2" >"$HN/name"
 EOF
 printf '#!/bin/sh\ncat "%s/name"\n' "$HN" >"$HN/bin/hostname"
@@ -433,6 +434,10 @@ check "hostname: same name changes nothing" \
     "rc=0|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' old)"
 check "hostname: a bad name fails, changes nothing" \
     "rc=1|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' 'bad_name')"
+touch "$HN/hostnamectl-fails"
+check "hostname: a failed hostnamectl fails, leaves the hosts file" \
+    "rc=1|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' newbox)"
+rm "$HN/hostnamectl-fails"
 
 # --- the one-liner (pages/setup) with and without a terminal. Stubs: git on
 # PATH, and an existing clone whose setup.sh only reports how it was started.
