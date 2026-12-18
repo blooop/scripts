@@ -129,6 +129,13 @@ check "done: login item and gdrive mount" "b.sh c.sh login_x.sh gdrive" "${CH[do
 ) >/dev/null 2>&1
 load_choices
 check "done: kept when the run stops before the menu" "b.sh c.sh login_x.sh gdrive" "${CH[done]:-}"
+(
+    TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CHOSEN=1
+    STEPS=("fail optional b.sh" "ok optional c.sh" "fail optional gdrive-login" "skip optional gdrive-mount (no Drive login)")
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: a full run drops an item that failed again" "c.sh login_x.sh" "${CH[done]:-}"
 
 # --- unattended login phase: each login item is skipped once, ZeroTier included
 RUN_ITEMS=(login_x.sh install_zerotier.sh gdrive b.sh) STEPS=()

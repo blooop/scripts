@@ -132,13 +132,25 @@ item_ok() {
     if [[ $1 == gdrive ]]; then has_step "ok optional gdrive-mount"; else has_step "ok optional $1"; fi
 }
 
-# done= lists the ticked items that installed ok, in this run or an earlier one.
-# An item that is unticked leaves the list, so ticking it again runs it again.
+item_failed() {
+    local s
+    for s in "${STEPS[@]}"; do
+        [[ $s == "fail optional $1" || $s == "fail optional $1 "* ]] && return 0
+        [[ $1 == gdrive && $s == "fail optional gdrive-"* ]] && return 0
+    done
+    return 1
+}
+
+# done= lists the ticked items that installed ok, in this run or an earlier one,
+# and did not fail in this run. An item that is unticked or failed leaves the
+# list, so the next run runs it again.
 record_done() {
     local item done=""
     for item in "${ITEMS[@]}"; do
         [[ -n ${TICK[$item]:-} ]] || continue
-        if in_list "$item" "${CH[done]:-}" || item_ok "$item"; then done+=" $item"; fi
+        if item_ok "$item" || { in_list "$item" "${CH[done]:-}" && ! item_failed "$item"; }; then
+            done+=" $item"
+        fi
     done
     CH[done]=${done# }
     save_choices
