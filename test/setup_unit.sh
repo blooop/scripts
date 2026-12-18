@@ -333,6 +333,13 @@ check "dotfiles: same repo with a ref: checks out the ref, no move" "rc=0 alt 0"
 D7=$T/dots-detached
 check "dotfiles: other repo, commit on a detached HEAD: kept, nothing moved" "rc=0 $T/srcA 0" \
     "$(PREP='git checkout -q --detach && git commit -q --allow-empty -m local' dots "$D7") $(git -C "$D7/chezmoi" config --get remote.origin.url) $(find "$D7" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
+D8=$T/dots-conflict
+# shellcheck disable=SC2016 # $HOME expands when install.sh runs
+check "dotfiles: same repo, ref blocked by a local edit: warns, stays on main" "rc=0 main EDIT 1" \
+    "$(PREP='echo "echo EDIT >\"\$HOME/ran\"" >install.sh' dots "$D8" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D8/chezmoi" branch --show-current) $(cat "$D8/home/ran") $(grep -c 'could not check out' "$D8/out")"
+D9=$T/dots-noorigin
+check "dotfiles: clean clone with no origin: warns, moved aside, new clone" "rc=0 1 1 $T/srcB B" \
+    "$(PREP='git remote rename origin up' dots "$D9") $(grep -c "from 'no origin'" "$D9/out") $(find "$D9" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(git -C "$D9/chezmoi" config --get remote.origin.url) $(cat "$D9/home/ran")"
 D6=$T/dots-badurl
 check "dotfiles: other repo, clone fails: old clone back in place" "rc=1 $T/srcA 0 1" \
     "$(dots "$D6" DOTFILES_URL="$T/nosuch" SETUP_DOTFILES_REPO="$T/nosuch") $(git -C "$D6/chezmoi" config --get remote.origin.url) $(find "$D6" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c 'moves the old clone back' "$D6/out")"
