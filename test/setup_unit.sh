@@ -316,6 +316,30 @@ check "attended full login: a failed GitHub login stops the run" \
     "rc=1|chrome_signin,github_login|ok optional chrome-signin,fail core github-login" "$(fullogin 1)"
 check "attended full login: no Chrome, no sign-in" \
     "rc=1|github_login|fail core github-login" "$(fullogin 0)"
+runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticked; print rc|summary
+    rm -f "$T/summary"
+    (
+        UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/main-choices SETUP_SUMMARY_FILE=$T/summary
+        sudo_keepalive() { :; }
+        choose_profile() { :; }
+        check_hostname() { :; }
+        choose_items() { TICK=([gdrive]=1); }
+        install_prereqs() { :; }
+        install_pixi() { :; }
+        install_chrome() { :; }
+        login_phase() { :; }
+        dotfiles() { :; }
+        gdrive_mount() { :; }
+        app_phase() { :; }
+        switch_remotes() { :; }
+        notify-send() { :; }
+        main "$@"
+    ) >/dev/null 2>&1
+    echo "rc=$?|$(paste -sd, "$T/summary" 2>/dev/null)"
+}
+check "main apps: no Drive login, no Drive mount" \
+    "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
+check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
 RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive)
 check "app phase skips login items and zerotier" "run_script b.sh" "$(calls app_phase)"
 CHEZMOI_SRC=$T/chezmoi GITHUB_OK=1
