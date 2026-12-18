@@ -1,0 +1,47 @@
+#!/bin/bash
+# The one-liner for a fresh Xubuntu 26.04 machine. It needs only wget:
+#
+#   wget -qO- https://blooop.github.io/scripts/setup | bash
+#
+# It installs git, clones github.com/blooop/scripts to ~/projects/scripts over
+# HTTPS (setup.sh switches the remote to SSH at the end), and starts setup.sh on
+# the terminal. Arguments go to setup.sh: `... | bash -s apps`.
+#
+# Everything is in main(), so bash reads the whole script before it runs a
+# command: under `wget | bash` the script is stdin, and a command that reads
+# stdin would eat the rest of it.
+#
+# setup.sh asks its questions on the terminal. With no terminal the one-liner
+# stops at once, before it changes anything, and says what to do. It has no
+# unattended mode: an unattended run starts setup.sh from a clone (see the
+# header of setup.sh). This file names no test-VM setting; pages/check.sh
+# rejects a page that does.
+
+main() {
+    set -euo pipefail
+    local dir=$HOME/projects/scripts
+    if ! { : </dev/tty; } 2>/dev/null; then
+        cat >&2 <<'EOF'
+setup: there is no terminal, and setup.sh asks its questions on the terminal.
+Open a terminal window and run the one-liner there:
+    wget -qO- https://blooop.github.io/scripts/setup | bash
+For a run with no questions, clone https://github.com/blooop/scripts and run
+setup.sh as its header says.
+EOF
+        exit 1
+    fi
+    if ! command -v git >/dev/null; then
+        sudo apt-get update </dev/null
+        sudo apt-get install -y git </dev/null
+    fi
+    if [ -d "$dir/.git" ]; then
+        git -C "$dir" pull --ff-only </dev/null || echo "Could not update $dir; using it as it is."
+    else
+        mkdir -p "$(dirname "$dir")"
+        git clone https://github.com/blooop/scripts.git "$dir" </dev/null
+    fi
+    cd "$dir"
+    exec bash ./setup.sh "$@" </dev/tty
+}
+
+main "$@"
