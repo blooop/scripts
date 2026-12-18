@@ -341,6 +341,38 @@ check "sudo: unattended with no NOPASSWD fails, asks nothing" "rc=1 prompts=0" "
 check "sudo: attended with no cached login asks once" "rc=0 prompts=1" "$(keepalive 0 0)"
 check "sudo: attended with NOPASSWD asks nothing" "rc=0 prompts=0" "$(keepalive 0 1)"
 
+# --- hostname: the 127.0.1.1 line in the hosts file follows the new name.
+# Stubs: sudo runs the command as this user; hostnamectl and hostname on PATH.
+HN=$T/hostname
+mkdir -p "$HN/bin"
+cat >"$HN/bin/hostnamectl" <<EOF
+#!/bin/sh
+[ "\$1" = set-hostname ] && echo "\$2" >"$HN/name"
+EOF
+printf '#!/bin/sh\ncat "%s/name"\n' "$HN" >"$HN/bin/hostname"
+chmod +x "$HN/bin/"*
+hostcase() { # hostcase <hosts content> <whiptail answer>: run check_hostname, print rc|name|hosts|mode
+    echo old >"$HN/name"
+    printf '%s' "$1" >"$HN/hosts"
+    chmod 640 "$HN/hosts"
+    (
+        PATH=$HN/bin:$PATH HOSTS_FILE=$HN/hosts UNATTENDED=0 WT_OUT=$2
+        sudo() { "$@"; }
+        whiptail() { printf '%s' "$WT_OUT" >&2; }
+        check_hostname >/dev/null 2>&1
+        echo "rc=$?|$(cat "$HN/name")|$(paste -sd, "$HN/hosts")|$(stat -c %a "$HN/hosts")"
+    )
+}
+check "hostname: 127.0.1.1 line follows, other lines stay" \
+    "rc=0|newbox|127.0.0.1 localhost,127.0.1.1	newbox,::1 ip6-localhost|640" \
+    "$(hostcase $'127.0.0.1 localhost\n127.0.1.1 old.lan old\n::1 ip6-localhost\n127.0.1.1 old\n' newbox)"
+check "hostname: a missing 127.0.1.1 line is added" \
+    "rc=0|newbox|127.0.0.1 localhost,127.0.1.1	newbox|640" "$(hostcase $'127.0.0.1 localhost\n' newbox)"
+check "hostname: same name changes nothing" \
+    "rc=0|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' old)"
+check "hostname: a bad name fails, changes nothing" \
+    "rc=1|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' 'bad_name')"
+
 # --- the one-liner (pages/setup) with and without a terminal. Stubs: git on
 # PATH, and an existing clone whose setup.sh only reports how it was started.
 OL=$T/oneliner

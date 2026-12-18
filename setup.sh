@@ -256,6 +256,32 @@ choose_profile() {
     echo "profile: $PROFILE"
 }
 
+HOSTS_FILE=${HOSTS_FILE:-/etc/hosts}
+
+# The awk program for set_hostname: set the 127.0.1.1 line to `name`. The
+# first such line is replaced, later ones are dropped, and a missing line is
+# added. Every other line stays as it is.
+# shellcheck disable=SC2016 # an awk program, not shell
+HOSTS_AWK='
+/^127\.0\.1\.1[ \t]/ { if (!done) print "127.0.1.1\t" name; done = 1; next }
+{ print }
+END { if (!done) print "127.0.1.1\t" name }'
+
+# set_hostname <name>: hostnamectl does not touch /etc/hosts, and sudo warns
+# "unable to resolve host" when the hostname has no line there. So one sudo
+# call (it still resolves the old name) sets both. The file is rewritten in
+# place, so its owner and mode stay.
+set_hostname() {
+    sudo bash -c '
+        set -e
+        hostnamectl set-hostname "$1"
+        t=$(mktemp)
+        trap "rm -f \"\$t\"" EXIT
+        awk -v name="$1" "$3" "$2" >"$t"
+        cat "$t" >"$2"
+    ' set_hostname "$1" "$HOSTS_FILE" "$HOSTS_AWK"
+}
+
 check_hostname() {
     local cur new
     cur=$(hostname)
@@ -264,7 +290,7 @@ check_hostname() {
             "The installer set this hostname. Change it or press Enter:" 10 60 "$cur" 2>&1 >"$TTY") || return 1
         if [[ -n $new && $new != "$cur" ]]; then
             [[ $new =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]] || { warn "bad hostname: $new"; return 1; }
-            sudo hostnamectl set-hostname "$new" || return 1
+            set_hostname "$new" || return 1
         fi
     fi
     echo "hostname: $(hostname)"
