@@ -264,6 +264,57 @@ check "dotfiles: a chosen ref clones HTTPS" "git clone --branch x $DOTFILES_URL 
 check "dotfiles: a chosen repo is used as given" "git clone https://example.com/d $CHEZMOI_SRC" \
     "$(SETUP_DOTFILES_REPO=https://example.com/d DOTFILES_URL=https://example.com/d calls dotfiles)"
 
+# --- dotfiles: a changed SETUP_DOTFILES_REPO with a clone already there
+check "repo_key: GitHub HTTPS and SSH are one repo" "yes yes no" "$(
+    same_repo https://github.com/Blooop/dotfiles git@github.com:blooop/dotfiles.git && printf yes
+    printf ' '
+    same_repo https://github.com/blooop/dotfiles.git/ ssh://git@github.com/blooop/dotfiles && printf yes
+    printf ' '
+    same_repo https://github.com/blooop/dotfiles https://github.com/someone/dotfiles || printf no
+)"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+mksrc() { # mksrc <dir> <label>: a repo whose install.sh records <label>, with branch "alt"
+    git init -q -b main "$1"
+    # shellcheck disable=SC2016 # $HOME expands when install.sh runs
+    printf 'echo %s >"$HOME/ran"\n' "$2" >"$1/install.sh"
+    git -C "$1" add install.sh && git -C "$1" commit -qm "$2"
+    git -C "$1" branch alt
+}
+mksrc "$T/srcA" A
+mksrc "$T/srcB" B
+dots() { # dots <case dir> [VAR=value...]: clone srcA into <case>/chezmoi, then run dotfiles with srcB requested
+    local d=$1
+    shift
+    mkdir -p "$d/home"
+    git clone -q "$T/srcA" "$d/chezmoi"
+    [[ -n ${PREP:-} ]] && (cd "$d/chezmoi" && eval "$PREP")
+    (
+        HOME=$d/home CHEZMOI_SRC=$d/chezmoi DOTFILES_URL=$T/srcB SETUP_DOTFILES_REPO=$T/srcB GITHUB_OK=0
+        for kv in "$@"; do eval "$kv"; done
+        dotfiles >"$d/out" 2>&1
+        echo "rc=$?"
+    )
+}
+D1=$T/dots-clean
+check "dotfiles: other repo, clean clone: rc" "rc=0" "$(dots "$D1")"
+check "dotfiles: other repo, clean clone: new clone used" "$T/srcB B" \
+    "$(git -C "$D1/chezmoi" config --get remote.origin.url) $(cat "$D1/home/ran")"
+check "dotfiles: other repo, clean clone: old clone kept aside" "$T/srcA" \
+    "$(git -C "$D1"/chezmoi.replaced-* config --get remote.origin.url)"
+check "dotfiles: other repo, clean clone: warns" 1 "$(grep -c "moves the old clone to $D1/chezmoi.replaced-" "$D1/out")"
+D2=$T/dots-dirty
+check "dotfiles: other repo, local change: rc" "rc=0" "$(PREP='echo mine >local.txt' dots "$D2" DOTFILES_REF=alt)"
+check "dotfiles: other repo, local change: kept and used" "$T/srcA A mine" \
+    "$(git -C "$D2/chezmoi" config --get remote.origin.url) $(cat "$D2/home/ran") $(cat "$D2/chezmoi/local.txt")"
+check "dotfiles: other repo, local change: warns, nothing moved" "1 0" \
+    "$(grep -c 'keeps it and uses it as it is' "$D2/out") $(find "$T/dots-dirty" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
+D3=$T/dots-commit
+check "dotfiles: other repo, unpushed commit: kept" "rc=0 $T/srcA" \
+    "$(PREP='git commit -q --allow-empty -m local' dots "$D3") $(git -C "$D3/chezmoi" config --get remote.origin.url)"
+D4=$T/dots-same
+check "dotfiles: same repo with a ref: checks out the ref, no move" "rc=0 alt 0" \
+    "$(dots "$D4" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D4/chezmoi" branch --show-current) $(grep -c WARNING "$D4/out")"
+
 # --- sudo: `sudo -v` asks for a password unless every sudoers rule for the user
 # is NOPASSWD (verifypw=all), so a NOPASSWD rule plus group sudo still prompts.
 # The stub acts like that: `-n true` passes only with NOPW=1, a bare `-v` prompts.

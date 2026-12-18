@@ -20,6 +20,8 @@
 #                         answer when asked (default: the saved choice, else personal)
 #   SETUP_DOTFILES_REPO   dotfiles repo to clone (default: https://github.com/blooop/dotfiles)
 #   SETUP_DOTFILES_REF    dotfiles branch to use (default: the repo's default branch)
+#                         An existing clone of another repo moves aside to
+#                         <dir>.replaced-<time>; a clone with local work stays, with a warning.
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
 #
 # Files: answers and the items that installed ok in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
@@ -43,7 +45,7 @@ export PATH="$HOME/.pixi/bin:$PATH"
 
 declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=()
 declare -A DESC=() DEF=() STAGE=() TICK=() CH=()
-PROFILE="" SUDO_PID="" GITHUB_OK=0 CHOSEN=0
+PROFILE="" SUDO_PID="" GITHUB_OK=0 CHOSEN=0 DOTFILES_KEPT=0
 
 # Tools that the dotfiles pixi manifest provides. Before the dotfiles exist,
 # `pixi exec` runs them from a cache, so nothing installs them a second way.
@@ -521,18 +523,73 @@ login_phase() {
 # Without a GitHub login, the dotfiles' SSH-only chezmoi externals cannot
 # clone. The dotfiles must treat them as non-fatal; BatchMode makes an SSH
 # host-key or password question fail at once, so it cannot hang the run.
+# same_repo <url> <url>: true when both name one repo. A GitHub repo over
+# HTTPS (with or without .git) and over SSH counts as one.
+same_repo() {
+    local a b
+    a=$(repo_key "$1") b=$(repo_key "$2")
+    [[ $a == "$b" ]]
+}
+
+repo_key() {
+    local u=${1%/}
+    if [[ $u =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+)/([^/]+)$ ]]; then
+        u="github:${BASH_REMATCH[2]}/${BASH_REMATCH[3]%.git}"
+        u=${u,,}
+    fi
+    printf '%s\n' "$u"
+}
+
+# clone_has_local_work <dir>: true when the clone has changes or commits that
+# exist only in it: uncommitted or untracked files, stashes, or commits on no
+# remote-tracking branch.
+clone_has_local_work() {
+    [[ -n $(git -C "$1" status --porcelain 2>/dev/null) ]] && return 0
+    [[ -n $(git -C "$1" stash list 2>/dev/null) ]] && return 0
+    [[ -n $(git -C "$1" log --oneline --branches --not --remotes 2>/dev/null) ]] && return 0
+    return 1
+}
+
+# dotfiles_source: make $CHEZMOI_SRC a clone of the requested repo, when that
+# is safe. A clone of another repo moves aside to <dir>.replaced-<time> and
+# a new clone takes its place, so nothing is deleted. A clone with local work
+# stays where it is and is used as it is, with a warning.
+dotfiles_source() {
+    local url=$1 have aside
+    have=$(git -C "$CHEZMOI_SRC" config --get remote.origin.url 2>/dev/null) || have=""
+    same_repo "$have" "$url" && return 0
+    if clone_has_local_work "$CHEZMOI_SRC"; then
+        DOTFILES_KEPT=1
+        warn "the dotfiles clone $CHEZMOI_SRC comes from '${have:-no origin}', not the requested '$url'."
+        warn "It has local changes or commits that are not on its remote, so setup.sh keeps it and uses it as it is."
+        warn "To use '$url': push or remove that work, then run setup.sh again."
+        return 0
+    fi
+    aside=$CHEZMOI_SRC.replaced-$(date +%Y%m%d-%H%M%S)
+    warn "the dotfiles clone comes from '${have:-no origin}'; the requested source is '$url'."
+    warn "setup.sh moves the old clone to $aside and clones '$url'."
+    mv "$CHEZMOI_SRC" "$aside" || return 1
+    GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC"
+}
+
 dotfiles() {
     local url=$DOTFILES_URL
     # The dotfiles installer pulls and applies this clone, so it stays a real
     # git checkout. A chosen repo or branch is cloned over HTTPS, as given.
+    if [[ -d $CHEZMOI_SRC/.git ]]; then
+        dotfiles_source "$url" || return 1
+    fi
     if [[ ! -d $CHEZMOI_SRC/.git ]]; then
         ((GITHUB_OK)) && [[ -z ${SETUP_DOTFILES_REPO:-}$DOTFILES_REF ]] && url=$DOTFILES_SSH_URL
         rm -rf "$CHEZMOI_SRC"
         GIT_TERMINAL_PROMPT=0 git clone ${DOTFILES_REF:+--branch "$DOTFILES_REF"} "$url" "$CHEZMOI_SRC" ||
             return 1
-    elif [[ -n $DOTFILES_REF ]]; then
-        GIT_TERMINAL_PROMPT=0 git -C "$CHEZMOI_SRC" fetch origin "$DOTFILES_REF" &&
-            git -C "$CHEZMOI_SRC" checkout "$DOTFILES_REF" || return 1
+    elif [[ -n $DOTFILES_REF && $DOTFILES_KEPT == 0 ]]; then
+        GIT_TERMINAL_PROMPT=0 git -C "$CHEZMOI_SRC" fetch origin "$DOTFILES_REF" || return 1
+        # A checkout never drops work: git refuses when a local change is in the way.
+        if ! git -C "$CHEZMOI_SRC" checkout "$DOTFILES_REF"; then
+            warn "could not check out '$DOTFILES_REF' in $CHEZMOI_SRC (local changes in the way); setup.sh uses the branch that is checked out."
+        fi
     fi
     (cd "$HOME" && GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes" \
         CHEZMOI_PROFILE="$PROFILE" bash "$CHEZMOI_SRC/install.sh")
