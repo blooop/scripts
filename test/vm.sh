@@ -417,17 +417,19 @@ verdict() {
 cmd_gui() {
     local mode=disk file=
     case ${1:-} in
-        --reset) mode=reset ;;
-        --iso) mode=iso ;;
+        --reset) mode=reset; shift ;;
+        --iso) mode=iso; shift ;;
         --autoinstall)
             mode=autoinstall
             file=${2:-}
             [[ -n $file ]] || die "--autoinstall needs a file"
             [[ -f $file ]] || die "no such file: $file"
+            shift 2
             ;;
         "") ;;
         *) die "unknown option for gui: $1" ;;
     esac
+    (($# == 0)) || die "unexpected argument: $1"
     check_host
     check_not_running
     local extra=() display=${SETUP_VM_DISPLAY:-gtk}
