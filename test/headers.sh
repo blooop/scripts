@@ -108,8 +108,11 @@ fi
 # --- login_gcloud.sh --------------------------------------------------------
 home="$tmp/home"
 mkdir -p "$home"
-# A PATH with no gcloud on it: only the system dirs.
-if HOME="$home" PATH=/usr/bin:/bin ./login_gcloud.sh > "$tmp/out" 2>&1; then
+# login_gcloud.sh uses only bash builtins, so its PATH is an empty dir: no
+# gcloud or pixi that the machine has installed can be reached.
+nobin="$tmp/nobin"
+mkdir -p "$nobin"
+if HOME="$home" PATH="$nobin" ./login_gcloud.sh > "$tmp/out" 2>&1; then
     fail "gcloud: exits 0 with no gcloud"
 elif ! grep -q 'gcloud not found' "$tmp/out"; then
     fail "gcloud: unclear failure: $(cat "$tmp/out")"
@@ -120,7 +123,7 @@ fi
 mkdir -p "$home/.pixi/bin"
 printf '#!/bin/bash\necho "gcloud $*"\n' > "$home/.pixi/bin/gcloud"
 chmod +x "$home/.pixi/bin/gcloud"
-if out=$(HOME="$home" PATH=/usr/bin:/bin ./login_gcloud.sh 2>&1) &&
+if out=$(HOME="$home" PATH="$nobin" ./login_gcloud.sh 2>&1) &&
     [ "$out" = "gcloud auth login --update-adc" ]; then
     pass "gcloud: finds ~/.pixi/bin/gcloud and runs auth login --update-adc"
 else
