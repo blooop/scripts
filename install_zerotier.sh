@@ -1,5 +1,5 @@
 #!/bin/bash
-# setup: ZeroTier: join networks (setup.sh asks for the IDs)
+# setup: ZeroTier: join networks (setup.sh passes the IDs)
 # setup-stage: login
 #
 # Installs ZeroTier when it is absent, joins each network, accepts DNS from
