@@ -16,6 +16,19 @@ rejects() {
     if "$REPO/pages/check.sh" "$2" >/dev/null 2>&1; then fail "check passed $1"; else pass "check rejects $1"; fi
 }
 
+# rejects_with <label> <site> <regex>: pages/check.sh exits non-zero on the
+# site, and its stderr matches the regex.
+rejects_with() {
+    local err
+    if err=$("$REPO/pages/check.sh" "$2" 2>&1 >/dev/null); then
+        fail "check passed $1"
+    elif grep -qE "$3" <<<"$err"; then
+        pass "check rejects $1"
+    else
+        fail "check rejected $1 without '$3': $err"
+    fi
+}
+
 good=$TMP/good
 if "$REPO/pages/build.sh" "$good" >/dev/null; then
     pass "build.sh builds a site that passes the check"
@@ -42,10 +55,13 @@ s=$(new_site vm-extra); cp "$REPO/autoinstall/xubuntu-26.04-vm.yaml" "$s/vm.yaml
 rejects "the VM file under another name" "$s"
 
 s=$(new_site vm-as-ai); cp "$REPO/autoinstall/xubuntu-26.04-vm.yaml" "$s/ai"
-rejects "the VM file served as ai" "$s"
+rejects_with "the VM file served as ai" "$s" 'ai is the test-VM autoinstall file'
 
 s=$(new_site vm-text); grep -v 'setup-vm\|TEST VM ONLY' "$REPO/autoinstall/xubuntu-26.04-vm.yaml" > "$s/ai"
 rejects "an ai that holds VM text (NOPASSWD, SETUP_UNATTENDED)" "$s"
+
+s=$(new_site nopasswd); echo '# NOPASSWD' >> "$s/ai"
+rejects_with "a good ai plus a NOPASSWD line" "$s" 'ai holds test-VM text: NOPASSWD'
 
 s=$(new_site extra); echo hi > "$s/index.html"
 rejects "a file not in the allow-list" "$s"
