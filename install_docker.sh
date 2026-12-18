@@ -1,4 +1,6 @@
 #!/bin/bash
+# setup: Docker Engine (and the NVIDIA container toolkit on NVIDIA machines)
+# setup-default: on
 
 # Script to install Docker Engine and the NVIDIA Container Toolkit on Ubuntu.
 # Safe to re-run: every step checks whether it is already done first.

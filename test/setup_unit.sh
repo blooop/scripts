@@ -1,0 +1,559 @@
+#!/usr/bin/env bash
+# Unit checks for setup.sh: header parser, menu defaults, saved choices,
+# apps mode, ZeroTier note parser and the summary. No root, no network.
+#   bash test/setup_unit.sh
+
+# Stubs are called by setup.sh, and globals are read by it.
+# shellcheck disable=SC2034,SC2329,SC2030,SC2031
+# shellcheck source-path=SCRIPTDIR
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+PASS=0 FAIL=0
+
+check() { # check <name> <expected> <actual>
+    if [[ $2 == "$3" ]]; then
+        PASS=$((PASS + 1))
+    else
+        FAIL=$((FAIL + 1))
+        printf 'FAIL %s\n  want: %q\n  got:  %q\n' "$1" "$2" "$3"
+    fi
+}
+
+# Fixture scripts with headers.
+mkdir -p "$T/repo"
+printf '#!/bin/bash\n# setup: App A\n# setup-default: on\n' >"$T/repo/a.sh"
+printf '#!/bin/bash\n# setup: App B  \r\n' >"$T/repo/b.sh"
+printf '#!/bin/bash\n# setup: Log in to a thing\n# setup-stage: login\n' >"$T/repo/login_x.sh"
+printf '#!/bin/bash\n# no header\n' >"$T/repo/plain.sh"
+{ printf '#!/bin/bash\n'; for _ in $(seq 10); do echo '#'; done; echo '# setup: too late'; } >"$T/repo/late.sh"
+printf '#!/bin/bash\n# setup: Chrome\n' >"$T/repo/install_chrome.sh"
+printf '#!/bin/bash\n# setup: ZeroTier\n# setup-stage: login\n' >"$T/repo/install_zerotier.sh"
+printf '#!/bin/bash\n# setup: not me\n' >"$T/repo/setup.sh"
+
+export SETUP_DIR=$T/repo CHOICES_FILE=$T/choices SETUP_TTY=/dev/null SETUP_UNATTENDED=1
+# shellcheck source=../setup.sh
+source "$HERE/../setup.sh"
+
+# Stubs. whiptail prints $WT_OUT on stderr, the way the real one returns answers.
+WT_CALLS=0
+whiptail() { WT_CALLS=$((WT_CALLS + 1)); printf '%s' "${WT_OUT:-}" >&2; }
+# bw prints $BW_JSON for `bw list items`; BW_NOTE builds a one-note vault.
+bw() {
+    [[ $1 == list ]] || return 1
+    if [[ -n ${BW_JSON:-} ]]; then printf '%s' "$BW_JSON"; return; fi
+    NOTE=${BW_NOTE:-} python3 -c 'import json, os
+n = os.environ["NOTE"]
+print(json.dumps([{"name": "zerotier networks", "type": 2, "notes": n}] if n else []))'
+}
+# notify-send logs its title, so no real desktop notification goes out.
+notify-send() { printf '%s\n' "$1" >>"$T/notify"; }
+
+# --- header parser
+parse_headers
+check "items" "a.sh b.sh install_zerotier.sh login_x.sh gdrive" "${ITEMS[*]}"
+check "desc trimmed, CR dropped" "App B" "${DESC[b.sh]}"
+check "default on" "on off" "${DEF[a.sh]} ${DEF[b.sh]}"
+check "login stage" "login|login|" "${STAGE[login_x.sh]}|${STAGE[gdrive]}|${STAGE[a.sh]}"
+check "known header values: no warning" "" "$(parse_headers 2>&1 >/dev/null)"
+mkdir -p "$T/odd"
+printf '#!/bin/bash\n# setup: Odd\n# setup-stage: Login\n# setup-default: On\n' >"$T/odd/odd.sh"
+check "unknown header values warn" \
+    "WARNING: odd.sh: unknown setup-stage 'Login', using the app stage|WARNING: odd.sh: unknown setup-default 'On', using off|off|" \
+    "$(
+        SETUP_DIR=$T/odd
+        parse_headers 2>"$T/odd.err"
+        echo "$(paste -sd'|' "$T/odd.err")|${DEF[odd.sh]}|${STAGE[odd.sh]}"
+    )"
+
+# --- unattended menu: header defaults, no whiptail
+load_choices
+choose_items
+check "unattended ticks defaults" "a.sh" "${!TICK[*]}"
+check "no whiptail when unattended" 0 "$WT_CALLS"
+check "on/off lists" "a.sh|b.sh install_zerotier.sh login_x.sh gdrive" "${CH[on]}|${CH[off]}"
+
+# --- saved choices win; a new item takes its header default
+CH[profile]=shared
+save_choices
+printf '#!/bin/bash\n# setup: New C\n# setup-default: on\n' >"$T/repo/c.sh"
+printf 'on=b.sh gdrive\noff=a.sh\nprofile=shared\nzerotier=home lab\nbad line\n' >"$CHOICES_FILE"
+load_choices
+parse_headers
+check "profile loaded" shared "${CH[profile]}"
+check "zerotier labels loaded" "home lab" "${CH[zerotier]}"
+check "saved on" on "$(item_default b.sh)"
+check "saved off beats header on" off "$(item_default a.sh)"
+check "new item takes header default" on "$(item_default c.sh)"
+check "unsaved off item" off "$(item_default login_x.sh)"
+
+# --- save and load again keeps every key
+save_choices
+load_choices
+check "round trip" "b.sh gdrive|a.sh|shared|home lab" "${CH[on]}|${CH[off]}|${CH[profile]}|${CH[zerotier]}"
+
+# --- attended menu reads the whiptail answer; apps mode keeps only new ticks
+SETUP_UNATTENDED=0 UNATTENDED=0
+before=${CH[on]}
+WT_OUT=$'b.sh\nc.sh\nlogin_x.sh\n'
+choose_items
+check "attended ticks" "b.sh c.sh login_x.sh" "$(printf '%s\n' "${!TICK[@]}" | sort | xargs)"
+plan_items apps "$before"
+check "apps: only new" "c.sh login_x.sh" "${RUN_ITEMS[*]}"
+plan_items full "$before"
+check "full: all ticked" "b.sh c.sh login_x.sh" "${RUN_ITEMS[*]}"
+check "planned" "yes no" "$(planned c.sh && echo yes) $(planned gdrive || echo no)"
+whiptail() { return 1; }
+choose_items
+check "cancel fails the menu" 1 "$?"
+
+# --- apps mode retries what did not install ok: done= holds only the ok items
+(
+    TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CH[done]="a.sh b.sh" CHOSEN=1
+    STEPS=("ok optional c.sh" "fail optional login_x.sh" "ok optional gdrive-login" "fail optional gdrive-mount")
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: ok items only, unticked dropped" "b.sh c.sh" "${CH[done]:-}"
+TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1)
+plan_items apps "${CH[done]:-}"
+check "apps: failed items run again" "login_x.sh gdrive" "${RUN_ITEMS[*]}"
+(
+    STEPS=("ok optional login_x.sh" "ok optional gdrive-mount") CHOSEN=1
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: login item and gdrive mount" "b.sh c.sh login_x.sh gdrive" "${CH[done]:-}"
+(
+    TICK=() STEPS=("fail core sudo")
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: kept when the run stops before the menu" "b.sh c.sh login_x.sh gdrive" "${CH[done]:-}"
+(
+    TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CHOSEN=1
+    STEPS=("fail optional b.sh" "ok optional c.sh" "fail optional gdrive-login" "skip optional gdrive-mount (no Drive login)")
+    trap finish EXIT
+) >/dev/null 2>&1
+load_choices
+check "done: a full run drops an item that failed again" "c.sh login_x.sh" "${CH[done]:-}"
+
+# --- unattended login phase: each login item is skipped once, ZeroTier included
+RUN_ITEMS=(login_x.sh install_zerotier.sh gdrive b.sh) STEPS=()
+SETUP_UNATTENDED=1 UNATTENDED=1
+login_phase >/dev/null
+check "unattended login skips" "skip optional chrome-signin (unattended)|skip core github-login (unattended)|skip optional gdrive-login (unattended)|skip optional install_zerotier.sh (unattended: no network ID)|skip optional login_x.sh (unattended)" "$(IFS='|'; echo "${STEPS[*]}")"
+SETUP_UNATTENDED=0 UNATTENDED=0
+
+# --- ZeroTier note parser
+note=$'home 0123456789ABCDEF\nlab 1111111111111111\n\nbad\nx 123\ntwo words 2222222222222222\nlab2 333333333333333g\n'
+check "note parser" $'home 0123456789abcdef\nlab 1111111111111111' "$(zt_parse_note <<<"$note")"
+
+# --- ZeroTier checklist: saved labels are the defaults, ticks are saved
+whiptail() { echo "$*" >"$T/wt_args"; printf '%s' "${WT_OUT:-}" >&2; }
+export BW_SESSION=stub BW_NOTE=$note
+CH[zerotier]="lab"
+WT_OUT=$'home\n'
+zt_choose
+check "zt ids" "0123456789abcdef" "${ZT_IDS[*]}"
+check "zt saved" "home" "${CH[zerotier]}"
+check "zt defaults from saved" "home  off lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
+CH[zerotier]=""
+zt_choose
+check "zt first run ticks all" "home  on lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
+WT_OUT=""
+zt_choose
+check "zt none ticked: a valid answer with no IDs" "0|" "$?|${ZT_IDS[*]}"
+check "zt none ticked: stored apart from 'not asked'" "(none)" "${CH[zerotier]}"
+check "zt none ticked: step ok, nothing installed" "ok optional install_zerotier.sh|" "$(
+    : >"$T/calls"
+    STEPS=()
+    run_script() { echo "run_script $*" >>"$T/calls"; }
+    run_step optional install_zerotier.sh zt_join >/dev/null 2>&1
+    echo "${STEPS[*]}|$(cat "$T/calls")"
+)"
+check "zt checklist cancel fails" "fail optional install_zerotier.sh" "$(
+    STEPS=()
+    whiptail() { return 1; }
+    run_step optional install_zerotier.sh zt_join >/dev/null 2>&1
+    echo "${STEPS[*]}"
+)"
+save_choices
+load_choices
+check "zt none ticked: survives save and load" "(none)" "${CH[zerotier]:-}"
+WT_OUT=$'home\n'
+zt_choose
+check "zt none ticked: next run ticks none" "home  off lab  off" "$(sed 's/.*8 //' "$T/wt_args")"
+printf 'zerotier=\n' >"$CHOICES_FILE"
+load_choices
+zt_choose
+check "zt old file with an empty answer: loads as 'not asked'" "home  on lab  on|home" \
+    "$(sed 's/.*8 //' "$T/wt_args")|${CH[zerotier]}"
+BW_NOTE="" WT_OUT=abcdefabcdefabcd
+zt_choose
+check "zt no note: asks for one id" "abcdefabcdefabcd" "${ZT_IDS[*]}"
+WT_OUT=nothex
+zt_choose 2>/dev/null
+check "zt bad id fails" 1 "$?"
+
+# --- Bitwarden lookup: exact name and type only
+login() { printf '{"name":"%s","type":%s,"notes":"%s","login":{"username":"%s","password":"%s"}}' "$@"; }
+D="rclone gdrive oauth"
+BW_JSON="[]"
+check "bw: zero matches" "|1" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: zero matches says so" "Bitwarden: no item named 'rclone gdrive oauth' of type 1; asking instead." "$out"
+BW_JSON="[$(login "$D" 1 "" id1 sec1)]"
+check "bw: one exact, username" "id1" "$(bw_field "$D" 1 username)"
+check "bw: one exact, password" "sec1" "$(bw_field "$D" 1 password)"
+BW_JSON="[$(login "old $D" 1 "" x x), $(login other 2 "see $D" x x), $(login "$D" 1 "" id2 sec2)]"
+check "bw: exact among loose matches" "id2" "$(bw_field "$D" 1 username)"
+BW_JSON="[$(login "$D" 1 "" a a), $(login "$D" 1 "" b b)]"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; asking instead." "$? $out"
+BW_JSON="[$(login "$D" 2 "" id3 sec3)]"
+bw_field "$D" 1 username >/dev/null 2>&1
+check "bw: right name, wrong type" 1 "$?"
+BW_JSON="[$(login "zerotier networks" 1 "home 0123456789abcdef" x x)]"
+bw_field "zerotier networks" 2 notes >/dev/null 2>&1
+check "bw: zerotier note must be a secure note" 1 "$?"
+unset BW_JSON
+
+# --- profile: SETUP_PROFILE beats the saved choice; a bad one fails the step
+check "profile: env beats saved" "shared|shared" \
+    "$(UNATTENDED=1 CH[profile]=personal SETUP_PROFILE=shared; choose_profile >/dev/null; echo "$PROFILE|${CH[profile]}")"
+check "profile: saved when env unset" personal \
+    "$(UNATTENDED=1 CH[profile]=personal; unset SETUP_PROFILE; choose_profile >/dev/null; echo "$PROFILE")"
+check "profile: default personal" personal \
+    "$(UNATTENDED=1; unset 'CH[profile]' SETUP_PROFILE; choose_profile >/dev/null; echo "$PROFILE")"
+check "profile: bad value fails, not saved" "1|personal" \
+    "$(UNATTENDED=1 CH[profile]=personal SETUP_PROFILE="personal shared"; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}")"
+check "profile: attended, bad env still fails before the menu" "1|0" \
+    "$(UNATTENDED=0 WT_CALLS=0 SETUP_PROFILE=gone; whiptail() { WT_CALLS=$((WT_CALLS + 1)); }; choose_profile >/dev/null 2>&1; echo "$?|$WT_CALLS")"
+check "profile: attended, stale saved asks with the default ticked" "0|shared|personal  on shared  off" \
+    "$(UNATTENDED=0 CH[profile]=gone WT_OUT=shared; unset SETUP_PROFILE; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}|$(sed 's/.*4 //' "$T/wt_args")")"
+check "profile: unattended, stale saved fails" "1|gone" \
+    "$(UNATTENDED=1 CH[profile]=gone; unset SETUP_PROFILE; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}")"
+
+# --- summary file and exit status
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary
+    trap finish EXIT
+    step ok core sudo >/dev/null
+    step skip core "github-login (unattended)" >/dev/null
+    step fail optional b.sh >/dev/null
+) >/dev/null 2>&1
+check "summary ok exit" 0 "$?"
+check "summary lines" $'ok core sudo\nskip core github-login (unattended)\nfail optional b.sh' "$(cat "$T/summary")"
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null
+    trap finish EXIT
+    run_step optional fine true
+    run_step core broken false
+    run_step optional never true
+) >/dev/null 2>&1
+check "core fail exits 1" 1 "$?"
+check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T/summary")"
+check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
+check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
+
+# --- switch_remotes: an HTTPS GitHub origin keeps its owner and repo over SSH
+export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
+mkrepo() { git init -q "$1" && git -C "$1" remote add origin "$2"; }
+origin() { git -C "$1" remote get-url origin; }
+mkrepo "$T/fork-scripts" https://github.com/someone/scripts
+mkrepo "$T/fork-dots" https://github.com/someone/dotfiles.git
+mkrepo "$T/def-scripts" https://github.com/blooop/scripts.git
+mkrepo "$T/def-dots" https://github.com/blooop/dotfiles
+mkrepo "$T/other-scripts" https://gitlab.com/blooop/scripts.git
+mkrepo "$T/other-dots" https://gitlab.com/blooop/dotfiles
+(
+    GITHUB_OK=1 STEPS=()
+    SETUP_DIR=$T/fork-scripts CHEZMOI_SRC=$T/fork-dots switch_remotes
+    SETUP_DIR=$T/def-scripts CHEZMOI_SRC=$T/def-dots switch_remotes
+    SETUP_DIR=$T/other-scripts CHEZMOI_SRC=$T/other-dots switch_remotes
+) >/dev/null 2>&1
+check "fork origins keep their owner" "git@github.com:someone/scripts.git git@github.com:someone/dotfiles.git" "$(origin "$T/fork-scripts") $(origin "$T/fork-dots")"
+check "default origins go to SSH" "git@github.com:blooop/scripts.git git@github.com:blooop/dotfiles.git" "$(origin "$T/def-scripts") $(origin "$T/def-dots")"
+check "other hosts stay as they are" "https://gitlab.com/blooop/scripts.git https://gitlab.com/blooop/dotfiles" "$(origin "$T/other-scripts") $(origin "$T/other-dots")"
+check "no GitHub login skips" "skip optional remote-ssh (no GitHub login)" "$(
+    GITHUB_OK=0 STEPS=()
+    switch_remotes >/dev/null
+    echo "${STEPS[*]}"
+)"
+
+# --- attended login phase, app phase and dotfiles clone URL (stubs log argv)
+calls() { # calls <function...>: run it in a subshell, print the logged calls
+    : >"$T/calls"
+    (
+        github_ssh_ok() { return 1; }
+        bw_unlock() { echo "bw_unlock $*" >>"$T/calls"; }
+        zt_join() { echo "zt_join $*" >>"$T/calls"; }
+        gdrive_login() { echo "gdrive_login $*" >>"$T/calls"; }
+        run_script() { echo "run_script $*" >>"$T/calls"; }
+        git() { echo "git $*" >>"$T/calls"; return 1; }
+        "$@"
+    ) >/dev/null 2>&1
+    cat "$T/calls"
+}
+UNATTENDED=0 MODE=apps RUN_ITEMS=(install_zerotier.sh login_x.sh)
+check "attended login: zerotier once, via zt_join" $'bw_unlock \nzt_join \nrun_script login_x.sh' "$(calls login_phase)"
+fullogin() { # fullogin <chrome 0|1>: attended full-mode login_phase, GitHub login fails; print rc|calls|summary
+    local bin=$T/fullogin-bin
+    rm -rf "$bin" && mkdir -p "$bin"
+    (($1)) && printf '#!/bin/sh\n' >"$bin/google-chrome" && chmod +x "$bin/google-chrome"
+    : >"$T/calls"
+    (
+        UNATTENDED=0 MODE=full RUN_ITEMS=() STEPS=() LOG=/dev/null SETUP_SUMMARY_FILE=$T/summary CHOSEN=0 PATH=$bin
+        chrome_signin() { echo chrome_signin >>"$T/calls"; }
+        github_login() { echo github_login >>"$T/calls"; return 1; }
+        notify-send() { :; }
+        trap finish EXIT
+        login_phase
+    ) >/dev/null 2>&1
+    echo "rc=$?|$(paste -sd, "$T/calls")|$(paste -sd, "$T/summary")"
+}
+check "attended full login: a failed GitHub login stops the run" \
+    "rc=1|chrome_signin,github_login|ok optional chrome-signin,fail core github-login" "$(fullogin 1)"
+check "attended full login: no Chrome, no sign-in" \
+    "rc=1|github_login|fail core github-login" "$(fullogin 0)"
+runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticked; print rc|summary
+    rm -f "$T/summary"
+    (
+        UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/main-choices SETUP_SUMMARY_FILE=$T/summary
+        sudo_keepalive() { :; }
+        choose_profile() { :; }
+        check_hostname() { :; }
+        choose_items() { TICK=([gdrive]=1); }
+        install_prereqs() { :; }
+        install_pixi() { :; }
+        install_chrome() { :; }
+        login_phase() { :; }
+        dotfiles() { :; }
+        gdrive_mount() { :; }
+        app_phase() { :; }
+        switch_remotes() { :; }
+        notify-send() { :; }
+        main "$@"
+    ) >/dev/null 2>&1
+    echo "rc=$?|$(paste -sd, "$T/summary" 2>/dev/null)"
+}
+check "main apps: no Drive login, no Drive mount" \
+    "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
+check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
+RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive)
+check "app phase skips login items and zerotier" "run_script b.sh" "$(calls app_phase)"
+CHEZMOI_SRC=$T/chezmoi GITHUB_OK=1
+check "dotfiles: SSH after a GitHub login" "git clone $DOTFILES_SSH_URL $CHEZMOI_SRC" "$(calls dotfiles)"
+check "dotfiles: a chosen ref clones HTTPS" "git clone --branch x $DOTFILES_URL $CHEZMOI_SRC" "$(DOTFILES_REF=x calls dotfiles)"
+check "dotfiles: a chosen repo is used as given" "git clone https://example.com/d $CHEZMOI_SRC" \
+    "$(SETUP_DOTFILES_REPO=https://example.com/d DOTFILES_URL=https://example.com/d calls dotfiles)"
+
+# --- dotfiles: a changed SETUP_DOTFILES_REPO with a clone already there
+check "repo_key: GitHub HTTPS and SSH are one repo" "yes yes no" "$(
+    same_repo https://github.com/Blooop/dotfiles git@github.com:blooop/dotfiles.git && printf yes
+    printf ' '
+    same_repo https://github.com/blooop/dotfiles.git/ ssh://git@github.com/blooop/dotfiles && printf yes
+    printf ' '
+    same_repo https://github.com/blooop/dotfiles https://github.com/someone/dotfiles || printf no
+)"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+mksrc() { # mksrc <dir> <label>: a repo whose dotfiles installer records <label>; on branch "alt" it records ALT
+    git init -q -b main "$1"
+    # shellcheck disable=SC2016 # $HOME expands when the dotfiles installer runs
+    printf 'echo %s >"$HOME/ran"\n' "$2" >"$1/install.sh"
+    git -C "$1" add -A && git -C "$1" commit -qm "$2"
+    git -C "$1" checkout -qb alt
+    # shellcheck disable=SC2016
+    printf 'echo ALT >"$HOME/ran"\n' >"$1/install.sh"
+    git -C "$1" commit -qam ALT
+    git -C "$1" checkout -q main
+}
+mksrc "$T/srcA" A
+mksrc "$T/srcB" B
+dots() { # dots <case dir> [VAR=value...]: clone srcA into <case>/chezmoi, then run dotfiles with srcB requested
+    local d=$1
+    shift
+    mkdir -p "$d/home"
+    git clone -q "$T/srcA" "$d/chezmoi"
+    [[ -n ${PREP:-} ]] && (cd "$d/chezmoi" && eval "$PREP")
+    (
+        HOME=$d/home CHEZMOI_SRC=$d/chezmoi DOTFILES_URL=$T/srcB SETUP_DOTFILES_REPO=$T/srcB GITHUB_OK=0
+        for kv in "$@"; do eval "$kv"; done
+        dotfiles >"$d/out" 2>&1
+        echo "rc=$?"
+    )
+}
+D1=$T/dots-clean
+check "dotfiles: other repo, clean clone: rc" "rc=0" "$(dots "$D1")"
+check "dotfiles: other repo, clean clone: new clone used" "$T/srcB B" \
+    "$(git -C "$D1/chezmoi" config --get remote.origin.url) $(cat "$D1/home/ran")"
+check "dotfiles: other repo, clean clone: old clone kept aside" "$T/srcA" \
+    "$(git -C "$D1"/chezmoi.replaced-* config --get remote.origin.url)"
+check "dotfiles: other repo, clean clone: warns" 1 "$(grep -c "moves the old clone to $D1/chezmoi.replaced-" "$D1/out")"
+D2=$T/dots-dirty
+check "dotfiles: other repo, local change: rc" "rc=0" "$(PREP='echo mine >local.txt' dots "$D2" DOTFILES_REF=alt)"
+check "dotfiles: other repo, local change: kept and used on its branch" "$T/srcA main A mine" \
+    "$(git -C "$D2/chezmoi" config --get remote.origin.url) $(git -C "$D2/chezmoi" branch --show-current) $(cat "$D2/home/ran") $(cat "$D2/chezmoi/local.txt")"
+check "dotfiles: other repo, local change: warns, nothing moved" "1 0" \
+    "$(grep -c 'keeps it and uses it as it is' "$D2/out") $(find "$T/dots-dirty" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
+D3=$T/dots-commit
+check "dotfiles: other repo, unpushed commit: kept" "rc=0 $T/srcA" \
+    "$(PREP='git commit -q --allow-empty -m local' dots "$D3") $(git -C "$D3/chezmoi" config --get remote.origin.url)"
+D4=$T/dots-same
+check "dotfiles: same repo with a ref: checks out the ref, no move" "rc=0 alt 0" \
+    "$(dots "$D4" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D4/chezmoi" branch --show-current) $(grep -c WARNING "$D4/out")"
+D7=$T/dots-detached
+check "dotfiles: other repo, commit on a detached HEAD: kept, nothing moved" "rc=0 $T/srcA 0" \
+    "$(PREP='git checkout -q --detach && git commit -q --allow-empty -m local' dots "$D7") $(git -C "$D7/chezmoi" config --get remote.origin.url) $(find "$D7" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l)"
+D8=$T/dots-conflict
+# shellcheck disable=SC2016 # $HOME expands when the dotfiles installer runs
+check "dotfiles: same repo, ref blocked by a local edit: warns, stays on main" "rc=0 main EDIT 1" \
+    "$(PREP='echo "echo EDIT >\"\$HOME/ran\"" >"$PWD/install.sh"' dots "$D8" DOTFILES_URL="$T/srcA" SETUP_DOTFILES_REPO="$T/srcA" DOTFILES_REF=alt) $(git -C "$D8/chezmoi" branch --show-current) $(cat "$D8/home/ran") $(grep -c 'could not check out' "$D8/out")"
+D9=$T/dots-noorigin
+check "dotfiles: clean clone with no origin: warns, moved aside, new clone" "rc=0 1 1 $T/srcB B" \
+    "$(PREP='git remote rename origin up' dots "$D9") $(grep -c "from 'no origin'" "$D9/out") $(find "$D9" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(git -C "$D9/chezmoi" config --get remote.origin.url) $(cat "$D9/home/ran")"
+D10=$T/dots-nogit
+check "dotfiles: folder with no .git: moved aside, new clone" "rc=0 mine $T/srcB B" \
+    "$(PREP='rm -rf .git && echo mine >local.txt' dots "$D10") $(cat "$D10"/chezmoi.replaced-*/local.txt) $(git -C "$D10/chezmoi" config --get remote.origin.url) $(cat "$D10/home/ran")"
+D6=$T/dots-badurl
+check "dotfiles: other repo, clone fails: old clone back in place" "rc=1 $T/srcA 0 1" \
+    "$(dots "$D6" DOTFILES_URL="$T/nosuch" SETUP_DOTFILES_REPO="$T/nosuch") $(git -C "$D6/chezmoi" config --get remote.origin.url) $(find "$D6" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c 'moves the old clone back' "$D6/out")"
+D5=$T/dots-norepo
+check "dotfiles: other repo, no repo chosen: clone kept and used, nothing moved" "rc=0 $T/srcA A 0 0" \
+    "$(dots "$D5" 'unset SETUP_DOTFILES_REPO') $(git -C "$D5/chezmoi" config --get remote.origin.url) $(cat "$D5/home/ran") $(find "$D5" -maxdepth 1 -name 'chezmoi.replaced-*' | wc -l) $(grep -c WARNING "$D5/out")"
+
+# --- sudo: `sudo -v` asks for a password unless every sudoers rule for the user
+# is NOPASSWD (verifypw=all), so a NOPASSWD rule plus group sudo still prompts.
+# The stub acts like that: `-n true` passes only with NOPW=1, a bare `-v` prompts.
+keepalive() { # keepalive <unattended 0|1> <nopw 0|1>: print rc and the asking calls
+    (
+        UNATTENDED=$1 NOPW=$2
+        : >"$T/sudo"
+        sudo() {
+            echo "sudo $*" >>"$T/sudo"
+            case "$*" in
+                "-n true") ((NOPW)) ;;
+                "-n -v") return 1 ;;
+                "-v") return 0 ;; # a prompt the user answers
+            esac
+        }
+        rc=0
+        sudo_keepalive || rc=$?
+        [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
+        echo "rc=$rc prompts=$(grep -cx 'sudo -v' "$T/sudo")"
+    ) 2>/dev/null
+}
+check "sudo: unattended with NOPASSWD asks nothing" "rc=0 prompts=0" "$(keepalive 1 1)"
+check "sudo: unattended with no NOPASSWD fails, asks nothing" "rc=1 prompts=0" "$(keepalive 1 0)"
+check "sudo: attended with no cached login asks once" "rc=0 prompts=1" "$(keepalive 0 0)"
+check "sudo: attended with NOPASSWD asks nothing" "rc=0 prompts=0" "$(keepalive 0 1)"
+
+# --- hostname: the 127.0.1.1 line in the hosts file follows the new name.
+# Stubs: sudo runs the command as this user; hostnamectl and hostname on PATH.
+HN=$T/hostname
+mkdir -p "$HN/bin"
+cat >"$HN/bin/hostnamectl" <<EOF
+#!/bin/sh
+[ -e "$HN/hostnamectl-fails" ] && exit 1
+[ "\$1" = set-hostname ] && echo "\$2" >"$HN/name"
+EOF
+printf '#!/bin/sh\ncat "%s/name"\n' "$HN" >"$HN/bin/hostname"
+chmod +x "$HN/bin/"*
+hostcase() { # hostcase <hosts content> <whiptail answer>: run check_hostname, print rc|name|hosts|mode
+    echo old >"$HN/name"
+    printf '%s' "$1" >"$HN/hosts"
+    chmod 640 "$HN/hosts"
+    (
+        PATH=$HN/bin:$PATH HOSTS_FILE=$HN/hosts UNATTENDED=0 WT_OUT=$2
+        sudo() { "$@"; }
+        whiptail() { printf '%s' "$WT_OUT" >&2; }
+        check_hostname >/dev/null 2>&1
+        echo "rc=$?|$(cat "$HN/name")|$(paste -sd, "$HN/hosts")|$(stat -c %a "$HN/hosts")"
+    )
+}
+check "hostname: 127.0.1.1 line follows, other lines stay" \
+    "rc=0|newbox|127.0.0.1 localhost,127.0.1.1	newbox,::1 ip6-localhost|640" \
+    "$(hostcase $'127.0.0.1 localhost\n127.0.1.1 old.lan old\n::1 ip6-localhost\n127.0.1.1 old\n' newbox)"
+check "hostname: a missing 127.0.1.1 line is added" \
+    "rc=0|newbox|127.0.0.1 localhost,127.0.1.1	newbox|640" "$(hostcase $'127.0.0.1 localhost\n' newbox)"
+check "hostname: same name changes nothing" \
+    "rc=0|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' old)"
+check "hostname: a bad name fails, changes nothing" \
+    "rc=1|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' 'bad_name')"
+touch "$HN/hostnamectl-fails"
+check "hostname: a failed hostnamectl fails, leaves the hosts file" \
+    "rc=1|old|127.0.1.1 old|640" "$(hostcase $'127.0.1.1 old\n' newbox)"
+rm "$HN/hostnamectl-fails"
+
+# --- the one-liner (pages/setup) with and without a terminal. Stubs: git on
+# PATH, and an existing clone whose setup.sh only reports how it was started.
+OL=$T/oneliner
+mkdir -p "$OL/bin" "$OL/home/projects/scripts/.git"
+printf '#!/bin/sh\necho "git $*" >>"%s/git.log"\n' "$OL" >"$OL/bin/git"
+chmod +x "$OL/bin/git"
+cat >"$OL/home/projects/scripts/setup.sh" <<'EOF'
+if [ -t 0 ]; then in=tty; else in=$(readlink /proc/self/fd/0); fi
+echo "setup.sh ran: args=$* unattended=${SETUP_UNATTENDED:-} stdin=$in"
+EOF
+oneliner() { # oneliner <tty|pipe|notty> [VAR=value...]: run pages/setup, print rc, output and the git calls; pipe sends its first $PIPE_LINES lines (default all)
+    local mode=$1
+    shift
+    : >"$OL/git.log"
+    local cmd=(env -u SETUP_UNATTENDED "HOME=$OL/home" "PATH=$OL/bin:$PATH" "$@")
+    if [[ $mode == pipe ]]; then
+        # shellcheck disable=SC2016 # $1 expands in the child bash
+        cmd+=(bash -c 'head -n "$2" "$1" | bash -s apps' _ "$HERE/../pages/setup" "${PIPE_LINES:-1000}")
+    else
+        cmd+=(bash "$HERE/../pages/setup" apps)
+    fi
+    if [[ $mode == tty || $mode == pipe ]]; then
+        # script gives the command a new terminal; its output has CR LF.
+        script -qec "$(printf '%q ' "${cmd[@]}")" /dev/null </dev/null 2>&1 | tr -d '\r'
+    else
+        setsid -w "${cmd[@]}" </dev/null 2>&1
+    fi
+    echo "rc=${PIPESTATUS[0]} git=$(wc -l <"$OL/git.log")"
+}
+out=$(oneliner notty)
+check "one-liner, no tty: fails at once, before git" "rc=1 git=0" "$(tail -1 <<<"$out")"
+check "one-liner, no tty: says what to do" "1 1" \
+    "$(grep -c '^Open a terminal window and run the one-liner there' <<<"$out") $(grep -c '^For a run with no questions, clone' <<<"$out")"
+check "one-liner, no tty: no unattended run, even when asked" "rc=1 git=0" \
+    "$(oneliner notty SETUP_UNATTENDED=1 | tail -1)"
+# The markers pages/check.sh rejects: its own list when it is in the tree.
+vm_markers='TEST VM ONLY|setup-vm|NOPASSWD|SETUP_UNATTENDED|autologin-user'
+if [[ -f $HERE/../pages/check.sh ]]; then
+    vm_markers=$(sed -n "s/^VM_MARKERS='\(.*\)'\$/\1/p" "$HERE/../pages/check.sh")
+fi
+check "pages/check.sh VM_MARKERS is readable" 1 "$([[ -n $vm_markers ]] && echo 1)"
+check "one-liner names no test-VM setting (pages/check.sh rejects it)" 0 \
+    "$(grep -caE "${vm_markers:-.}" "$HERE/../pages/setup")"
+if command -v script >/dev/null; then
+    check "one-liner, tty: setup.sh reads the terminal" \
+        "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner tty | grep 'setup.sh ran')"
+    check "one-liner, tty, script on a pipe: setup.sh reads the terminal" \
+        "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner pipe | grep 'setup.sh ran')"
+    # shellcheck disable=SC2016 # a literal $dir in pages/setup
+    cut=$(($(grep -nF 'cd "$dir"' "$HERE/../pages/setup" | cut -d: -f1) - 1))
+    out=$(PIPE_LINES=$cut oneliner pipe)
+    check "one-liner, script cut off before its end: runs nothing" "0 git=0" \
+        "$(grep -c 'setup.sh ran' <<<"$out") $(tail -1 <<<"$out" | sed 's/.* //')"
+    FC=$T/fresh
+    mkdir -p "$FC/bin" "$FC/home"
+    cat >"$FC/bin/git" <<EOF
+#!/bin/sh
+echo "git \$*" >>"$FC/git.log"
+[ "\$1" = clone ] || exit 0
+mkdir -p "\$3"
+cp "$OL/home/projects/scripts/setup.sh" "\$3/"
+EOF
+    chmod +x "$FC/bin/git"
+    check "one-liner, no clone yet: clones over HTTPS, then runs setup.sh" \
+        "git clone https://github.com/blooop/scripts.git $FC/home/projects/scripts|setup.sh ran: args=apps unattended= stdin=tty" \
+        "$(oneliner tty "HOME=$FC/home" "PATH=$FC/bin:$PATH" >"$FC/out"; cat "$FC/git.log")|$(grep 'setup.sh ran' "$FC/out")"
+else
+    echo "SKIP one-liner tty check: no script(1)"
+fi
+
+echo "setup_unit: $PASS passed, $FAIL failed"
+((FAIL == 0))
