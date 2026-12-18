@@ -51,9 +51,12 @@ if [[ -f $site/ai ]]; then
     ((n <= 1)) || bad "ai sets autoinstall $n times"
     n=$(grep -cE "^[[:space:]]*[\"']?interactive-sections[\"']?[[:space:]]*:" "$site/ai" || true)
     ((n <= 1)) || bad "ai sets interactive-sections $n times"
-    # The items of the interactive-sections list.
+    grep -qE "^[\"']?autoinstall[\"']?[[:space:]]*:[[:space:]]*[^[:space:]#]" "$site/ai" &&
+        bad "ai: the autoinstall: line holds inline content; autoinstall must be a block mapping"
+    # The items of the interactive-sections list in the top-level autoinstall block.
     sections=$(awk '
-        /^  interactive-sections:/ { on = 1; next }
+        /^[^ \t#]/ { top = /^["\047]?autoinstall["\047]?[ \t]*:/; next }
+        top && /^  interactive-sections:/ { on = 1; next }
         on && /^    - / { sub(/^    - */, ""); sub(/[ \t]+$/, ""); print; next }
         on { exit }' "$site/ai")
     for s in network storage identity; do

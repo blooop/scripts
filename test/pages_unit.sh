@@ -87,6 +87,12 @@ rejects "an ai that sets interactive-sections a second time" "$s"
 s=$(new_site dup-autoinstall); printf 'autoinstall:\n  version: 1\n' >> "$s/ai"
 rejects "an ai with a second autoinstall block" "$s"
 
+s=$(new_site flow-autoinstall); sed -i 's/^autoinstall:$/autoinstall: {version: 1}\nx:/' "$s/ai"
+rejects_with "an ai whose autoinstall is a flow mapping" "$s" 'autoinstall: line holds inline content'
+
+s=$(new_site moved-sections); sed -i 's/^autoinstall:$/autoinstall:\n  version: 1\nx:/' "$s/ai"
+rejects_with "an ai whose interactive-sections sit under another top-level key" "$s" "does not keep 'storage' interactive"
+
 s=$(new_site symlink); cp "$good/setup" "$TMP/outside"; ln -sf "$TMP/outside" "$s/setup"
 rejects "a symlink out of the site" "$s"
 
