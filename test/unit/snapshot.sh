@@ -12,11 +12,11 @@ mkdir -p "$STATE" snapbin
 : > "$SNAP_VARS"
 
 # A qemu-img stub that answers `info --output=json` and `snapshot -l` from the
-# tags in $SNAP_TAGS. A long table (LONG=1) puts the tags first, so a reader
-# that stops at the first match breaks the pipe while the stub still writes.
+# tags in $SNAP_TAGS, then exits $QEMU_IMG_FAIL (default 0). A long table
+# (LONG=1) puts the tags first, so a reader that stops at the first match
+# breaks the pipe while the stub still writes.
 cat > snapbin/qemu-img <<'EOF'
 #!/usr/bin/env bash
-[[ ${QEMU_IMG_FAIL:-0} == 1 ]] && exit 1
 case "$1 $2" in
 "info --output=json")
     printf '{"format": "qcow2", "snapshots": ['
@@ -34,6 +34,7 @@ case "$1 $2" in
     ;;
 *) exit 2 ;;
 esac
+exit "${QEMU_IMG_FAIL:-0}"
 EOF
 chmod +x snapbin/qemu-img
 PATH=$PWD/snapbin:$PATH
