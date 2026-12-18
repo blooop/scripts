@@ -63,6 +63,12 @@ rejects "an ai that holds VM text (NOPASSWD, SETUP_UNATTENDED)" "$s"
 s=$(new_site nopasswd); echo '# NOPASSWD' >> "$s/ai"
 rejects_with "a good ai plus a NOPASSWD line" "$s" 'ai holds test-VM text: NOPASSWD'
 
+s=$(new_site unattended); echo '# SETUP_UNATTENDED=1' >> "$s/ai"
+rejects_with "a good ai plus a SETUP_UNATTENDED line" "$s" 'ai holds test-VM text: SETUP_UNATTENDED'
+
+s=$(new_site autologin); echo '# autologin-user: me' >> "$s/ai"
+rejects_with "a good ai plus an autologin-user line" "$s" 'ai holds test-VM text: autologin-user'
+
 s=$(new_site extra); echo hi > "$s/index.html"
 rejects "a file not in the allow-list" "$s"
 
