@@ -165,10 +165,17 @@ parse_headers() {
             line=${line%$'\r'}
             if [[ $line =~ ^#\ setup:\ *(.*[^ ])\ *$ ]]; then
                 desc=${BASH_REMATCH[1]}
-            elif [[ $line =~ ^#\ setup-default:\ *on\ *$ ]]; then
-                def=on
-            elif [[ $line =~ ^#\ setup-stage:\ *login\ *$ ]]; then
-                stage=login
+            elif [[ $line =~ ^#\ setup-default:\ *(.*[^ ])\ *$ ]]; then
+                case ${BASH_REMATCH[1]} in
+                    on) def=on ;;
+                    off) ;;
+                    *) warn "$name: unknown setup-default '${BASH_REMATCH[1]}', using off" ;;
+                esac
+            elif [[ $line =~ ^#\ setup-stage:\ *(.*[^ ])\ *$ ]]; then
+                case ${BASH_REMATCH[1]} in
+                    login) stage=login ;;
+                    *) warn "$name: unknown setup-stage '${BASH_REMATCH[1]}', using the app stage" ;;
+                esac
             fi
         done < <(head -n 10 "$f")
         [[ -n $desc ]] || continue

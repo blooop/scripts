@@ -54,6 +54,16 @@ check "items" "a.sh b.sh install_zerotier.sh login_x.sh gdrive" "${ITEMS[*]}"
 check "desc trimmed, CR dropped" "App B" "${DESC[b.sh]}"
 check "default on" "on off" "${DEF[a.sh]} ${DEF[b.sh]}"
 check "login stage" "login|login|" "${STAGE[login_x.sh]}|${STAGE[gdrive]}|${STAGE[a.sh]}"
+check "known header values: no warning" "" "$(parse_headers 2>&1 >/dev/null)"
+mkdir -p "$T/odd"
+printf '#!/bin/bash\n# setup: Odd\n# setup-stage: Login\n# setup-default: On\n' >"$T/odd/odd.sh"
+check "unknown header values warn" \
+    "WARNING: odd.sh: unknown setup-stage 'Login', using the app stage|WARNING: odd.sh: unknown setup-default 'On', using off|off|" \
+    "$(
+        SETUP_DIR=$T/odd
+        parse_headers 2>"$T/odd.err"
+        echo "$(paste -sd'|' "$T/odd.err")|${DEF[odd.sh]}|${STAGE[odd.sh]}"
+    )"
 
 # --- unattended menu: header defaults, no whiptail
 load_choices
