@@ -147,7 +147,7 @@ elif ! grep -q Usage "$tmp/out"; then fail "zerotier: no argument prints no usag
 elif [ -s "$log" ]; then fail "zerotier: no argument still ran: $(cat "$log")"
 else pass "zerotier: no argument fails with usage"; fi
 
-for bad in 0123 0123456789abcdeg 0123456789abcdef0 "" "0123456789abcde f"; do
+for bad in 0123 0123456789abcde 0123456789abcdeg 0123456789abcdef0 "" "0123456789abcde f"; do
     run_zt "$good1" "$bad"
     rc=$?
     if [ "$rc" -ne 2 ]; then fail "zerotier: bad ID '$bad' exits $rc, not 2"
