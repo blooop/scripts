@@ -555,9 +555,6 @@ login_phase() {
 
 # --- dotfiles, apps, remote ---------------------------------------------------
 
-# Without a GitHub login, the dotfiles' SSH-only chezmoi externals cannot
-# clone. The dotfiles must treat them as non-fatal; BatchMode makes an SSH
-# host-key or password question fail at once, so it cannot hang the run.
 # same_repo <url> <url>: true when both name one repo. A GitHub repo over
 # HTTPS (with or without .git) and over SSH counts as one.
 same_repo() {
@@ -611,6 +608,9 @@ dotfiles_source() {
     return 1
 }
 
+# Without a GitHub login, the dotfiles' SSH-only chezmoi externals cannot
+# clone. The dotfiles must treat them as non-fatal; BatchMode makes an SSH
+# host-key or password question fail at once, so it cannot hang the run.
 dotfiles() {
     local url=$DOTFILES_URL
     # The dotfiles installer pulls and applies this clone, so it stays a real
