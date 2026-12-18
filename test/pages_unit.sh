@@ -87,6 +87,9 @@ rejects "an ai that sets interactive-sections a second time" "$s"
 s=$(new_site dup-autoinstall); printf 'autoinstall:\n  version: 1\n' >> "$s/ai"
 rejects "an ai with a second autoinstall block" "$s"
 
+s=$(new_site symlink); cp "$good/setup" "$TMP/outside"; ln -sf "$TMP/outside" "$s/setup"
+rejects "a symlink out of the site" "$s"
+
 # build.sh fails clearly when pages/setup is missing.
 fake=$TMP/repo
 mkdir -p "$fake/pages" "$fake/autoinstall"

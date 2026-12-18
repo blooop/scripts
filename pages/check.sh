@@ -3,6 +3,8 @@
 #
 # It passes only when all of these are true:
 #   - SITEDIR holds exactly the files ai and setup, and nothing else.
+#   - No entry is a symlink: the Pages upload follows links, so a link would
+#     publish its target.
 #   - No file is the test-VM autoinstall file, or holds text that marks it.
 #   - ai keeps network, storage and identity interactive, so the installer still
 #     asks before it writes the disk.
@@ -29,6 +31,7 @@ allowed() {
 while IFS= read -r -d '' f; do
     rel=${f#"$site"/}
     allowed "$rel" || bad "not in the allow-list: $rel"
+    [[ -L $f ]] && { bad "$rel is a symlink"; continue; }
     [[ -f $f ]] || continue
     if [[ -f $VM_FILE ]] && cmp -s "$f" "$VM_FILE"; then
         bad "$rel is the test-VM autoinstall file"
