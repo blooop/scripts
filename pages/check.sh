@@ -43,6 +43,9 @@ for name in "${ALLOWED[@]}"; do
 done
 
 if [[ -f $site/ai ]]; then
+    # YAML keeps the last of two equal keys, and the awk below reads the first.
+    n=$(grep -cE "^[[:space:]]*[\"']?interactive-sections[\"']?[[:space:]]*:" "$site/ai" || true)
+    ((n <= 1)) || bad "ai sets interactive-sections $n times"
     # The items of the interactive-sections list.
     sections=$(awk '
         /^  interactive-sections:/ { on = 1; next }

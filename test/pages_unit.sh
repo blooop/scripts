@@ -65,6 +65,9 @@ rejects "a site with no setup" "$s"
 s=$(new_site no-storage); sed -i '/^    - storage$/d' "$s/ai"
 rejects "an ai that does not ask about the disk" "$s"
 
+s=$(new_site dup-sections); echo '  interactive-sections: []' >> "$s/ai"
+rejects "an ai that sets interactive-sections a second time" "$s"
+
 # build.sh fails clearly when pages/setup is missing.
 fake=$TMP/repo
 mkdir -p "$fake/pages" "$fake/autoinstall"
