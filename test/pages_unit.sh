@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test/pages_unit.sh — checks that pages/check.sh stops a site that holds the
 # test-VM autoinstall file, an extra file, or an autoinstall file that asks no
-# question. It needs pages/setup (from the setup.sh change) to build the site.
+# question.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

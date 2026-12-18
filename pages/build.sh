@@ -25,8 +25,6 @@ for pair in "${ALLOW[@]}"; do
 done
 if ((${#missing[@]})); then
     echo "pages/build.sh: ERROR: missing: ${missing[*]}" >&2
-    [[ " ${missing[*]} " == *" pages/setup "* ]] &&
-        echo "pages/build.sh: pages/setup comes with the setup.sh change; merge that first." >&2
     exit 1
 fi
 
