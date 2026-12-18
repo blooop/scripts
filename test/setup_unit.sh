@@ -195,5 +195,30 @@ check "core fail exits 1" 1 "$?"
 check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T/summary")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
 
+# --- switch_remotes: an HTTPS GitHub origin keeps its owner and repo over SSH
+export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
+mkrepo() { git init -q "$1" && git -C "$1" remote add origin "$2"; }
+origin() { git -C "$1" remote get-url origin; }
+mkrepo "$T/fork-scripts" https://github.com/someone/scripts
+mkrepo "$T/fork-dots" https://github.com/someone/dotfiles.git
+mkrepo "$T/def-scripts" https://github.com/blooop/scripts.git
+mkrepo "$T/def-dots" https://github.com/blooop/dotfiles
+mkrepo "$T/other-scripts" https://gitlab.com/blooop/scripts.git
+mkrepo "$T/other-dots" https://gitlab.com/blooop/dotfiles
+(
+    GITHUB_OK=1 STEPS=()
+    SETUP_DIR=$T/fork-scripts CHEZMOI_SRC=$T/fork-dots switch_remotes
+    SETUP_DIR=$T/def-scripts CHEZMOI_SRC=$T/def-dots switch_remotes
+    SETUP_DIR=$T/other-scripts CHEZMOI_SRC=$T/other-dots switch_remotes
+) >/dev/null 2>&1
+check "fork origins keep their owner" "git@github.com:someone/scripts.git git@github.com:someone/dotfiles.git" "$(origin "$T/fork-scripts") $(origin "$T/fork-dots")"
+check "default origins go to SSH" "git@github.com:blooop/scripts.git git@github.com:blooop/dotfiles.git" "$(origin "$T/def-scripts") $(origin "$T/def-dots")"
+check "other hosts stay as they are" "https://gitlab.com/blooop/scripts.git https://gitlab.com/blooop/dotfiles" "$(origin "$T/other-scripts") $(origin "$T/other-dots")"
+check "no GitHub login skips" "skip optional remote-ssh (no GitHub login)" "$(
+    GITHUB_OK=0 STEPS=()
+    switch_remotes >/dev/null
+    echo "${STEPS[*]}"
+)"
+
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))

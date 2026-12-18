@@ -31,7 +31,6 @@ CHOICES_FILE=${CHOICES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/setup/choices}
 STATE_DIR=${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/setup}
 TTY=${SETUP_TTY:-/dev/tty}
 UNATTENDED=${SETUP_UNATTENDED:-0}
-REPO_SSH_URL=git@github.com:blooop/scripts.git
 DOTFILES_URL=${SETUP_DOTFILES_REPO:-https://github.com/blooop/dotfiles}
 DOTFILES_REF=${SETUP_DOTFILES_REF:-}
 DOTFILES_SSH_URL=git@github.com:blooop/dotfiles.git
@@ -537,18 +536,28 @@ app_phase() {
     done
 }
 
+# github_ssh_url <dir>: print the SSH form of an https://github.com origin.
+# It reads the stored URL, not `remote get-url`, which applies insteadOf.
+github_ssh_url() {
+    local url
+    url=$(git -C "$1" config --get remote.origin.url) || return 1
+    [[ $url =~ ^https://github\.com/([^/]+)/([^/]+)$ ]] || return 1
+    printf 'git@github.com:%s/%s.git\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]%.git}"
+}
+
 switch_remotes() {
+    local url
     if ((!GITHUB_OK)); then
         step skip optional "remote-ssh (no GitHub login)"
         return 0
     fi
-    if [[ -d $SETUP_DIR/.git ]]; then
-        run_step optional remote-ssh git -C "$SETUP_DIR" remote set-url origin "$REPO_SSH_URL"
-    else
+    if [[ ! -d $SETUP_DIR/.git ]]; then
         step skip optional "remote-ssh (no .git in $SETUP_DIR)"
+    elif url=$(github_ssh_url "$SETUP_DIR"); then
+        run_step optional remote-ssh git -C "$SETUP_DIR" remote set-url origin "$url"
     fi
-    if [[ -d $CHEZMOI_SRC/.git && $(git -C "$CHEZMOI_SRC" remote get-url origin) == https://* ]]; then
-        run_step optional dotfiles-remote-ssh git -C "$CHEZMOI_SRC" remote set-url origin "$DOTFILES_SSH_URL"
+    if [[ -d $CHEZMOI_SRC/.git ]] && url=$(github_ssh_url "$CHEZMOI_SRC"); then
+        run_step optional dotfiles-remote-ssh git -C "$CHEZMOI_SRC" remote set-url origin "$url"
     fi
 }
 
