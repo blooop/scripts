@@ -1,0 +1,6 @@
+# test/vm.sh keeps its state in ~/.cache/setup-vm. These lines stop an
+# ISO, a disk image or a firmware file from being committed by mistake.
+*.iso
+*.qcow2
+*.img
+*.fd

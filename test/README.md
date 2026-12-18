@@ -1,0 +1,97 @@
+# VM test for setup.sh
+
+`test/vm.sh` installs Xubuntu 26.04 in a QEMU VM with no input. Then it runs
+`setup.sh` from this working tree inside the VM and reports the result.
+
+## Commands
+
+```sh
+test/vm.sh install           # empty disk -> autoinstall -> logged-in desktop -> snapshot
+test/vm.sh run               # back to the snapshot, boot, run setup.sh, report
+test/vm.sh run --script F    # the same, but run the file F instead of setup.sh
+test/vm.sh gui               # open the VM in a window (--reset: from the snapshot first;
+                             #   --iso: boot the installer ISO, for the interactive file)
+test/vm.sh stop              # stop a VM that this script started
+```
+
+`install` downloads the ISO once and checks its signed checksum with
+`flash_ubuntu_usb.sh --dry-run`. Then it installs with
+`autoinstall/xubuntu-26.04-vm.yaml`. It boots the new system once and waits for the
+desktop. It saves a screenshot, powers off and takes the qcow2 snapshot
+`just-installed`. With KVM the whole command takes about 20 minutes.
+
+`run` exits 0 only when the setup script exits 0 and its summary has no failed core
+step.
+
+Everything lives in `~/.cache/setup-vm/` (set `SETUP_VM_DIR` to move it): the ISO,
+`disk.qcow2`, the firmware variables, `serial.log`, `desktop.png` and the `run/`
+results. Nothing goes in the repo.
+
+Other settings: `SETUP_VM_MEM` (default `8G`), `SETUP_VM_CPUS` (`4`),
+`SETUP_VM_RUN_TIMEOUT` (`3600` s), `SETUP_VM_INSTALL_TIMEOUT` (`5400` s),
+`SETUP_VM_SCRIPT` (the same as `--script`).
+
+## Host packages
+
+```sh
+sudo apt install qemu-system-x86 qemu-utils ovmf xorriso python3 curl gpg
+```
+
+You need no root to run the VM. `vm.sh` uses KVM when your user can write
+`/dev/kvm`, and falls back to TCG (very slow) with a warning. It names any package
+that is missing.
+
+## How it works
+
+- The installer gets the autoinstall file from a local `python3 -m http.server`.
+  `vm.sh` boots the kernel and initrd from the ISO directly, with
+  `autoinstall ds=nocloud-net;s=http://10.0.2.2:<port>/` on the kernel command line.
+  So there is no boot menu to edit and no "continue with autoinstall?" question. The
+  install runs in the live session's installer service; no installer window opens.
+- The VM user is `tester`, password `tester`, with automatic login and sudo with no
+  password.
+- The guest writes markers that start with `SETUP-VM:` to its serial console.
+  `vm.sh` records the console in `~/.cache/setup-vm/serial.log` and waits on
+  these markers.
+- `run` shares two host directories into the VM with virtio-9p:
+  - The working tree, read-only, mounted at `/mnt/scripts`.
+  - `~/.cache/setup-vm/run/`, writable, mounted at `/mnt/setup-run`.
+
+## Result contract for setup.sh
+
+On the first login, `/etc/xdg/autostart/setup.desktop` opens `xfce4-terminal`, which
+runs `/usr/local/bin/setup-vm-hook`. The hook does these steps:
+
+1. It copies the working tree, without `.git`, to `~/projects/scripts`. That copy is
+   not a git checkout, so `setup.sh` must skip "switch the remote to SSH" when
+   `.git` is missing.
+2. It runs `bash ~/projects/scripts/setup.sh` with the current directory set to
+   `~/projects/scripts`. With `--script F`, it runs a copy of `F` at
+   `/mnt/setup-run/entry.sh` instead. It sets these variables:
+   - `SETUP_UNATTENDED=1`: take the menu defaults, ask no question, skip the logins.
+   - `SETUP_SUMMARY_FILE=/mnt/setup-run/summary`: where the summary goes.
+3. `setup.sh` writes one line per step to `$SETUP_SUMMARY_FILE` before it exits,
+   in this form:
+
+   ```
+   <status> <kind> <name>
+   ```
+
+   `<status>` is `ok`, `fail` or `skip`. `<kind>` is `core` or `optional`.
+   `<name>` is the rest of the line. For example: `ok core dotfiles` or
+   `fail optional install_zerotier.sh`. A core step that fails also makes
+   `setup.sh` exit non-zero.
+4. The hook saves the output in `/mnt/setup-run/output.log` and copies
+   `~/.local/state/setup/` to `/mnt/setup-run/state/`. It writes the exit status to
+   `/mnt/setup-run/exit-status`, and the marker `SETUP-VM: setup exit=<n>` to the
+   serial console.
+5. When the exit status is 0, the hook removes itself, so it runs once.
+
+`vm.sh run` passes when all of these are true:
+
+- `exit-status` is `0`.
+- `summary` is not empty.
+- No line in `summary` starts with `fail core`.
+
+On the host, the results are in `~/.cache/setup-vm/run/`: `exit-status`, `summary`,
+`output.log`, `state/`, `serial.log` and `screen.png`.
