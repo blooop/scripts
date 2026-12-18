@@ -447,8 +447,14 @@ check "one-liner, no tty: says what to do" "1 1" \
     "$(grep -c '^Open a terminal window and run the one-liner there' <<<"$out") $(grep -c '^For a run with no questions, clone' <<<"$out")"
 check "one-liner, no tty: no unattended run, even when asked" "rc=1 git=0" \
     "$(oneliner notty SETUP_UNATTENDED=1 | tail -1)"
+# The markers pages/check.sh rejects: its own list when it is in the tree.
+vm_markers='TEST VM ONLY|setup-vm|NOPASSWD|SETUP_UNATTENDED|autologin-user'
+if [[ -f $HERE/../pages/check.sh ]]; then
+    vm_markers=$(sed -n "s/^VM_MARKERS='\(.*\)'\$/\1/p" "$HERE/../pages/check.sh")
+fi
+check "pages/check.sh VM_MARKERS is readable" 1 "$([[ -n $vm_markers ]] && echo 1)"
 check "one-liner names no test-VM setting (pages/check.sh rejects it)" 0 \
-    "$(grep -cE 'SETUP_UNATTENDED|NOPASSWD|setup-vm' "$HERE/../pages/setup")"
+    "$(grep -caE "${vm_markers:-.}" "$HERE/../pages/setup")"
 if command -v script >/dev/null; then
     check "one-liner, tty: setup.sh reads the terminal" \
         "setup.sh ran: args=apps unattended= stdin=tty" "$(oneliner tty | grep 'setup.sh ran')"
