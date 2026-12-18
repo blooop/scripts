@@ -98,6 +98,13 @@ for cmd in zerotier-cli systemctl dpkg apt-get; do
     stub "$cmd"
 done
 cp "$stubs/zerotier-cli" "$tmp/zerotier-cli"
+# dpkg_state STATE [RC]: dpkg-query prints STATE as the package state and exits RC.
+dpkg_state() {
+    printf '#!/bin/bash\necho "dpkg-query $*" >> "%s"\nprintf %%s "%s"\nexit %s\n' \
+        "$log" "$1" "${2:-0}" > "$stubs/dpkg-query"
+    chmod +x "$stubs/dpkg-query"
+}
+dpkg_state installed
 # fetch_stub CMD: CMD logs its arguments. For the ZeroTier installer URL it
 # prints a script that puts the zerotier-cli stub on PATH.
 fetch_stub() {
@@ -167,16 +174,26 @@ else
     [ "$ok" -eq 1 ] && pass "zerotier: joins each ID, sets allowDNS=1, enables the DNS bridge"
 fi
 
-# dpkg finds no zerotier-systemd-manager: the script installs the .deb.
-stub dpkg 1
-if ! run_zt "$good1"; then
-    fail "zerotier: manager install exits non-zero: $(cat "$tmp/out")"
-elif ! grep -qxE 'apt-get install -y /.*/zerotier-systemd-manager_0\.4\.0_linux_amd64\.deb' "$log"; then
-    fail "zerotier: no apt-get install of the manager .deb: $(cat "$log")"
-else
-    pass "zerotier: installs zerotier-systemd-manager when dpkg does not find it"
-fi
+# The manager package state decides the .deb install. 'dpkg -s' exits 0 for
+# a removed package that left its config files, so dpkg-query gives the state.
+manager_deb='apt-get install -y /.*/zerotier-systemd-manager_0\.4\.0_linux_amd64\.deb'
+for state in absent config-files installed; do
+    case $state in
+        absent) stub dpkg 1; dpkg_state "" 1 ;;
+        *) stub dpkg 0; dpkg_state "$state" 0 ;;
+    esac
+    if ! run_zt "$good1"; then
+        fail "zerotier: manager $state: exits non-zero: $(cat "$tmp/out")"
+    elif [ "$state" = installed ] && grep -qxE "$manager_deb" "$log"; then
+        fail "zerotier: manager installed: still installs the .deb: $(cat "$log")"
+    elif [ "$state" != installed ] && ! grep -qxE "$manager_deb" "$log"; then
+        fail "zerotier: manager $state: no apt-get install of the .deb: $(cat "$log")"
+    else
+        pass "zerotier: manager $state: installs the .deb only when not installed"
+    fi
+done
 stub dpkg
+dpkg_state installed
 
 # No zerotier-cli: the script runs the ZeroTier installer, with curl or wget.
 for fetch in "curl -fsSL" "wget -qO-"; do

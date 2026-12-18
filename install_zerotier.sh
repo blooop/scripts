@@ -58,7 +58,7 @@ for id in "${ids[@]}"; do
 done
 
 # Bridge between ZeroTier DNS and systemd-resolved.
-if dpkg -s zerotier-systemd-manager &> /dev/null; then
+if [[ "$(dpkg-query -W -f='${db:Status-Status}' zerotier-systemd-manager 2> /dev/null)" == installed ]]; then
     echo "zerotier-systemd-manager is already installed, skipping..."
 else
     echo "Installing zerotier-systemd-manager ${SYSTEMD_MANAGER_VERSION}..."
