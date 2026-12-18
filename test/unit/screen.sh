@@ -24,6 +24,7 @@ expect_fail bash "$VM_SH" screen "$d/out.png"
 
 # screen_with_monitor <png>: screen, with a monitor that writes a 1x1 PPM.
 screen_with_monitor() {
+    # shellcheck disable=SC2329  # vm.sh's screendump calls it
     monitor() {
         local ppm=${1#screendump \"}
         printf 'P6\n1 1\n255\n\x01\x02\x03' > "${ppm%\"}"
