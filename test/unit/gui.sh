@@ -5,6 +5,7 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 export SETUP_VM_MEM=1G
+unset SETUP_VM_DISPLAY
 mkdir -p "$SETUP_VM_DIR/run"
 : > "$SETUP_VM_DIR/disk.qcow2"
 date -Is > "$SETUP_VM_DIR/run/request"
@@ -13,6 +14,8 @@ echo 1 > "$SETUP_VM_DIR/run/exit-status"
 : > "$UNIT_TMP/stub.log"
 
 expect_exit 0 bash "$VM_SH" gui
+
+if grep -q -- '-display gtk ' "$UNIT_TMP/stub.log"; then pass "gui opens a gtk window by default"; else fail "gui has no -display gtk: $(cat "$UNIT_TMP/stub.log")"; fi
 
 shared=$(grep -oE 'path=[^,]*,mount_tag=setup_run' "$UNIT_TMP/stub.log" | sed 's/^path=//; s/,mount_tag=setup_run$//')
 if [[ -z $shared ]]; then
