@@ -31,9 +31,12 @@ Nothing goes in the repo.
 
 | Variable | Default |
 | --- | --- |
+| `SETUP_VM_DIR` | `~/.cache/setup-vm` |
+| `SETUP_VM_DISK_SIZE` | `40G` |
 | `SETUP_VM_MEM` | `8G` |
 | `SETUP_VM_CPUS` | `4` |
 | `SETUP_VM_INSTALL_TIMEOUT` | `5400` s |
+| `SETUP_VM_BOOT_TIMEOUT` | `600` s |
 | `SETUP_VM_RUN_TIMEOUT` | `3600` s |
 | `SETUP_VM_SCRIPT` | none, same as `--script` |
 

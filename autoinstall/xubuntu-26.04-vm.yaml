@@ -15,7 +15,7 @@ autoinstall:
     hostname: setup-vm
     realname: Tester
     username: tester
-    # openssl passwd -6 tester
+    # openssl passwd -6 -salt setupvmsalt tester
     password: "$6$setupvmsalt$.BSBNovdvvJZ2OHMbAMqUWH18lfx.4WrvPURa0Va36BIVcDRxy9gmEAnSp.N3JbixoEe7Uoj4OE7wPNRqwEeg/"
   storage:
     layout:
