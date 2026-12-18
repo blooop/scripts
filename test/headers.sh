@@ -120,6 +120,29 @@ else
     pass "gcloud: fails clearly with no gcloud"
 fi
 
+# Before the dotfiles exist there is no gcloud, but pixi can run it.
+pixi_stub='#!/bin/bash\necho "pixi $*"\n'
+want_pixi="pixi exec --spec google-cloud-sdk gcloud auth login --update-adc"
+pixibin="$tmp/pixibin"
+mkdir -p "$pixibin"
+printf "$pixi_stub" > "$pixibin/pixi"
+chmod +x "$pixibin/pixi"
+if out=$(HOME="$home" PATH="$pixibin" ./login_gcloud.sh 2>&1) && [ "$out" = "$want_pixi" ]; then
+    pass "gcloud: no gcloud, pixi on PATH: runs gcloud with pixi exec"
+else
+    fail "gcloud: no gcloud, pixi on PATH: got '$out'"
+fi
+
+pixihome="$tmp/pixihome"
+mkdir -p "$pixihome/.pixi/bin"
+printf "$pixi_stub" > "$pixihome/.pixi/bin/pixi"
+chmod +x "$pixihome/.pixi/bin/pixi"
+if out=$(HOME="$pixihome" PATH="$nobin" ./login_gcloud.sh 2>&1) && [ "$out" = "$want_pixi" ]; then
+    pass "gcloud: no gcloud, ~/.pixi/bin/pixi: runs gcloud with pixi exec"
+else
+    fail "gcloud: no gcloud, ~/.pixi/bin/pixi: got '$out'"
+fi
+
 mkdir -p "$home/.pixi/bin"
 printf '#!/bin/bash\necho "gcloud $*"\n' > "$home/.pixi/bin/gcloud"
 chmod +x "$home/.pixi/bin/gcloud"
