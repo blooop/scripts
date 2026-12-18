@@ -225,6 +225,12 @@ check "profile: default personal" personal \
     "$(UNATTENDED=1; unset 'CH[profile]' SETUP_PROFILE; choose_profile >/dev/null; echo "$PROFILE")"
 check "profile: bad value fails, not saved" "1|personal" \
     "$(UNATTENDED=1 CH[profile]=personal SETUP_PROFILE="personal shared"; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}")"
+check "profile: attended, bad env still fails before the menu" "1|0" \
+    "$(UNATTENDED=0 WT_CALLS=0 SETUP_PROFILE=gone; whiptail() { WT_CALLS=$((WT_CALLS + 1)); }; choose_profile >/dev/null 2>&1; echo "$?|$WT_CALLS")"
+check "profile: attended, stale saved asks with the default ticked" "0|shared|personal  on shared  off" \
+    "$(UNATTENDED=0 CH[profile]=gone WT_OUT=shared; unset SETUP_PROFILE; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}|$(sed 's/.*4 //' "$T/wt_args")")"
+check "profile: unattended, stale saved fails" "1|gone" \
+    "$(UNATTENDED=1 CH[profile]=gone; unset SETUP_PROFILE; choose_profile >/dev/null 2>&1; echo "$?|${CH[profile]}")"
 
 # --- summary file and exit status
 (

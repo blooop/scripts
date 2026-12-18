@@ -251,7 +251,9 @@ planned() { in_list "$1" "${RUN_ITEMS[*]}"; }
 choose_profile() {
     local def=${SETUP_PROFILE:-${CH[profile]:-personal}} args=() p ok=0
     for p in "${PROFILES[@]}"; do [[ $p == "$def" ]] && ok=1; done
-    if ((!ok)); then
+    if ((!ok)) && [[ -z ${SETUP_PROFILE:-} ]] && attended; then
+        def=personal
+    elif ((!ok)); then
         echo "Unknown profile '$def'; choose one of: ${PROFILES[*]}" >&2
         return 1
     fi
