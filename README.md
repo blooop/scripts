@@ -53,6 +53,8 @@ google you@example.com
 google you@work.example.com
 gcloud you@work.example.com
 docker-registry europe-docker.pkg.dev
+gdrive personal you@example.com
+gdrive work you@work.example.com
 ```
 
 - `google`: Chrome opens the Google sign-in page with this email filled in, one
@@ -74,6 +76,10 @@ docker-registry europe-docker.pkg.dev
   `gcloud auth configure-docker` for these hosts, so `docker pull` from them
   uses the gcloud account. Without it, the pull fails with "Unauthenticated
   request".
+- `gdrive <label> <email>`: a Google Drive to mount at `~/gdrive-<label>`, as
+  the rclone remote `gdrive-<label>:`. A label is 1 to 31 characters of `a-z`,
+  `0-9` and `-`, and starts with a letter or digit. Use each label once. See
+  [Google Drive mounts](#google-drive-mounts).
 
 A line that does not fit gets a warning with its line number and is skipped.
 
@@ -99,7 +105,33 @@ usual browser login runs.
 
 Your own Google OAuth client for the Drive mount. The username is the client ID
 (`123456789012-abc.apps.googleusercontent.com`), the password is the client
-secret. The Drive login still opens the browser once to give rclone access.
+secret. All drives use this one client. The Drive login still opens the browser
+once per drive to give rclone access.
+
+### Google Drive mounts
+
+The menu item `gdrive` mounts Google Drives with rclone, one per Google account.
+
+1. At the login stage, `setup.sh` shows the `gdrive` lines of `setup accounts` as
+   a checklist. The first time, every drive is ticked. Later runs tick the drives
+   that you ticked the last time (`gdrive=` in `~/.config/setup/choices`).
+   Without `gdrive` lines, `setup.sh` asks for one label (default `personal`).
+2. For each ticked drive, `setup.sh` writes the remote `gdrive-<label>` into
+   `rclone.conf` (mode 600), then opens the browser. Sign in with the email that
+   `setup.sh` shows. A remote that already works is not changed.
+3. For each drive that logged in, `setup.sh` enables the systemd user unit
+   `rclone-gdrive@<label>.service` from the dotfiles. It mounts the drive at
+   `~/gdrive-<label>` now and at each login.
+
+One drive that fails, for example because a Workspace admin blocks the OAuth
+client, does not stop the others. The summary has one `gdrive-login-<label>` and
+one `gdrive-mount-<label>` line per drive. `SETUP_UNATTENDED=1` skips the Drive
+logins.
+
+After setup, the `gdrive` command from the dotfiles turns mounts on and off:
+`gdrive list`, `gdrive on <label>`, `gdrive off <label>`, `gdrive login <label>`.
+On a machine with the older single remote `gdrive:` at `~/gdrive`, run
+`gdrive migrate <label>` once.
 
 ### `zerotier networks` (secure note)
 
