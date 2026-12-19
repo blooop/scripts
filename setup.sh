@@ -821,7 +821,12 @@ gcloud_docker() {
     ((${#DOCKER_REGISTRIES[@]})) || return 0
     hosts=$(IFS=,; echo "${DOCKER_REGISTRIES[*]}")
     echo "Docker gets its credentials from gcloud for: $hosts"
-    PATH="$HOME/.pixi/bin:$PATH" gcloud auth configure-docker "$hosts" --quiet
+    # Before the dotfiles exist, gcloud is not in ~/.pixi/bin: run it with pixi exec.
+    if PATH="$HOME/.pixi/bin:$PATH" command -v gcloud >/dev/null; then
+        PATH="$HOME/.pixi/bin:$PATH" gcloud auth configure-docker "$hosts" --quiet
+    else
+        pixi exec --spec google-cloud-sdk gcloud auth configure-docker "$hosts" --quiet
+    fi
 }
 
 login_phase() {

@@ -321,6 +321,16 @@ else
     fail "gcloud: account argument: got '$out'"
 fi
 
+want_docker="gcloud auth login --update-adc you@example.com
+Docker gets its credentials from gcloud for: a.example.dev,b.example.dev
+gcloud auth configure-docker a.example.dev,b.example.dev --quiet"
+if out=$(HOME="$home" PATH="$nobin" DOCKER_REGISTRIES=a.example.dev,b.example.dev ./login_gcloud.sh you@example.com 2>/dev/null) &&
+    [ "$out" = "$want_docker" ]; then
+    pass "gcloud: DOCKER_REGISTRIES makes docker use gcloud for those hosts"
+else
+    fail "gcloud: DOCKER_REGISTRIES: got '$out'"
+fi
+
 echo
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"
