@@ -23,12 +23,17 @@
 #                         An existing clone of another repo moves aside to
 #                         <dir>.replaced-<time>; a clone with local work stays, with a warning.
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
+#   SETUP_SIGNIN_AGAIN=1  sign in to every Google account again, also the ones
+#                         in ~/.local/state/setup/google-signed-in
 #
 # Bitwarden: the login phase unlocks the Bitwarden CLI first, so that the vault
 # can feed the other logins. Every item is optional; with no item, setup.sh asks
 # or uses the browser as before. README.md gives the item names and formats.
 #
 # Files: answers and the items that installed ok in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
+#
+# First-login hook (autoinstall/README.md): a full run that exits 0 turns it off,
+# as the hook itself does, so a run started by hand stops it too.
 
 # $TTY is a terminal, so reading and writing it in one command is fine.
 # shellcheck disable=SC2094
@@ -75,13 +80,37 @@ step() {
     printf '[%s] %s %s\n' "$1" "$2" "${*:3}"
 }
 
+# The step that runs now, as "<kind> <name>", for on_interrupt.
+CUR_STEP=""
+
+# Ctrl+C stops the whole run: it marks the step that runs as interrupted, and
+# the EXIT trap prints the summary. Without this, bash goes on with the next step.
+on_interrupt() {
+    trap - INT
+    [[ -n $CUR_STEP ]] && step fail "${CUR_STEP%% *}" "${CUR_STEP#* } (interrupted)"
+    CUR_STEP=""
+    warn "Ctrl+C: the run stops here."
+    exit 130
+}
+
+trap_interrupt() { trap on_interrupt INT; }
+
 # run_step <core|optional> <name> <command...>: run it, record ok or fail.
-# A core step that fails ends the run.
+# A core step that fails ends the run. A step that exits 130 (Ctrl+C in a
+# child that catches it) ends the run too.
 run_step() {
-    local kind=$1 name=$2
+    local kind=$1 name=$2 rc=0
     shift 2
     say "$name"
-    if "$@"; then
+    CUR_STEP="$kind $name"
+    "$@" || rc=$?
+    CUR_STEP=""
+    if ((rc == 130)); then
+        step fail "$kind" "$name (interrupted)"
+        warn "Ctrl+C: the run stops here."
+        exit 130
+    fi
+    if ((rc == 0)); then
         step ok "$kind" "$name"
     else
         step fail "$kind" "$name"
@@ -93,14 +122,35 @@ run_step() {
     fi
 }
 
+# The first-login hook that autoinstall/ writes. SETUP_AUTOSTART_FILE is for tests.
+AUTOSTART_FILE=${SETUP_AUTOSTART_FILE:-/etc/xdg/autostart/setup.desktop}
+
+# hook_off: turn the first-login hook off, in the same two steps as the hook:
+# hide it for this user, then remove the system file if sudo needs no password.
+# A machine with no hook gets nothing.
+hook_off() {
+    local user=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/setup.desktop
+    [[ -f $AUTOSTART_FILE ]] || return 0
+    mkdir -p "${user%/*}" && printf '[Desktop Entry]\nHidden=true\n' >"$user"
+    if sudo -n rm -f "$AUTOSTART_FILE" 2>/dev/null; then
+        echo "The first-login setup window does not open again."
+    else
+        echo "The first-login setup window does not open again for $USER."
+        echo "To remove it for new users too: sudo rm $AUTOSTART_FILE"
+    fi
+}
+
 finish() {
     local rc=$? line status mark text="" failed=0
-    [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
     ((CHOSEN)) && record_done
     for line in "${STEPS[@]}"; do
         [[ $line == "fail core "* ]] && failed=1
     done
     ((failed && rc == 0)) && rc=1
+    # A full run that exits 0 turns the hook off, so it does not run setup
+    # again at the next login. This is the hook's own rule, for a run started by hand.
+    [[ ${MODE:-} == full ]] && ((rc == 0 && CHOSEN)) && hook_off
+    [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
     if [[ -n ${SETUP_SUMMARY_FILE:-} ]]; then
         printf '%s\n' "${STEPS[@]}" >"$SETUP_SUMMARY_FILE"
     fi
@@ -111,6 +161,10 @@ finish() {
         printf '  %s %s\n' "$mark" "${line#* * }"
         [[ $status == fail ]] && text+="failed: ${line#* * }"$'\n'
     done
+    # The docker group counts only from the next login.
+    if has_step "ok optional install_docker.sh"; then
+        printf '\nLog out and in again to use docker without sudo.\n'
+    fi
     if command -v notify-send >/dev/null 2>&1; then
         notify-send "Setup finished (exit $rc)" "${text:-All steps ok or skipped.}" 2>/dev/null || true
     fi
@@ -221,17 +275,41 @@ item_default() {
 }
 
 # Fill TICK from the menu (or from the defaults when unattended) and save the answers.
+# Attended: a confirm screen lists the ticked items, so an Enter pressed too
+# soon does not start the run. Back shows the checklist again with the same ticks.
 choose_items() {
-    local item args=() picked on="" off=""
+    local item args picked list on="" off=""
+    local -A cur=()
     TICK=()
+    # A later run starts from the saved answers; say where they are.
+    if [[ -n ${CH[on]+x}${CH[off]+x} ]]; then
+        if [[ ${MODE:-full} == apps ]]; then
+            echo "Saved choices: $CHOICES_FILE."
+        else
+            echo "Saved choices: $CHOICES_FILE. To change the items, run: setup.sh apps"
+        fi
+    fi
     if attended; then
-        for item in "${ITEMS[@]}"; do
-            args+=("$item" "${DESC[$item]}" "$(item_default "$item")")
+        for item in "${ITEMS[@]}"; do cur[$item]=$(item_default "$item"); done
+        while :; do
+            args=()
+            for item in "${ITEMS[@]}"; do args+=("$item" "${DESC[$item]}" "${cur[$item]}"); done
+            picked=$(whiptail --title "Laptop setup" --separate-output --checklist \
+                "Choose what to install (Space ticks, Enter confirms):" 24 78 15 \
+                "${args[@]}" 2>&1 >"$TTY") || return 1
+            list=""
+            for item in "${ITEMS[@]}"; do
+                if in_list "$item" "${picked//$'\n'/ }"; then
+                    cur[$item]=on
+                    list+="  $item: ${DESC[$item]}"$'\n'
+                else
+                    cur[$item]=off
+                fi
+            done
+            ontty whiptail --title "Laptop setup" --yes-button Yes --no-button Back --scrolltext \
+                --yesno "Start with these?"$'\n\n'"${list:-  (nothing ticked)}" 24 78 && break
         done
-        picked=$(whiptail --title "Laptop setup" --separate-output --checklist \
-            "Choose what to install (space ticks, Enter confirms):" 24 78 15 \
-            "${args[@]}" 2>&1 >"$TTY") || return 1
-        for item in $picked; do TICK[$item]=1; done
+        for item in "${ITEMS[@]}"; do [[ ${cur[$item]} == on ]] && TICK[$item]=1; done
     else
         for item in "${ITEMS[@]}"; do
             [[ $(item_default "$item") == on ]] && TICK[$item]=1
@@ -384,18 +462,56 @@ google_add_url() {
     printf 'https://accounts.google.com/AddSession?Email=%s&continue=https%%3A%%2F%%2Fmyaccount.google.com%%2F\n' "$e"
 }
 
+# bw_extension_prompt: when the Bitwarden extension installed on this run or
+# an earlier one, open Chrome and wait while the user logs in to it. A Google
+# sign-in before that gets Chrome's own "No passkeys available" dialog, not the extension.
+bw_extension_prompt() {
+    has_step "ok optional $BW_EXT_ITEM" || [[ -f ${CHROME_POLICY_DIR:-/etc/opt/chrome/policies/managed}/bitwarden.json ]] ||
+        return 0
+    chrome_open about:blank
+    echo "Log in to the Bitwarden extension before you sign in to Google:"
+    echo "  1. Click the Bitwarden icon in the Chrome toolbar (or in the puzzle-piece menu)."
+    echo "     The icon can take a minute to appear after the first Chrome start."
+    echo "  2. Log in. 'Log in with device' saves typing the master password."
+    read -rp "Press Enter when the extension is logged in. " _ <"$TTY"
+    echo
+}
+
 # With google lines in the Bitwarden note, sign in to each account in turn, in
-# one Chrome profile. With none, one sign-in as before.
+# one Chrome profile. With none, one sign-in as before. An account that the
+# user confirmed with a plain Enter goes in $STATE_DIR/google-signed-in (the email only), and a
+# later run skips it. SETUP_SIGNIN_AGAIN=1 signs in to every account again.
 chrome_signin() {
-    local email
+    local email answer file=$STATE_DIR/google-signed-in todo=() skipped=()
     if ((${#GOOGLE_ACCOUNTS[@]})); then
         for email in "${GOOGLE_ACCOUNTS[@]}"; do
+            if [[ ${SETUP_SIGNIN_AGAIN:-0} != 1 ]] && grep -qxF -- "$email" "$file" 2>/dev/null; then
+                skipped+=("$email")
+            else
+                todo+=("$email")
+            fi
+        done
+        ((${#skipped[@]})) && echo "Already signed in: ${skipped[*]} (SETUP_SIGNIN_AGAIN=1 signs in again)."
+        ((${#todo[@]})) && bw_extension_prompt
+        for email in "${todo[@]}"; do
             echo "Sign in to $email (with the Bitwarden passkey if the extension is installed, otherwise with the password)."
             chrome_open "$(google_add_url "$email")"
-            read -rp "Press Enter when you are signed in to $email. " _ <"$TTY"
+            answer=""
+            read -rp "Press Enter when you are signed in to $email (or type s and Enter to skip it). " answer <"$TTY" ||
+                continue
+            if [[ -n $answer ]]; then
+                echo "Skipped $email; the next run asks again."
+            elif ! grep -qxF -- "$email" "$file" 2>/dev/null; then
+                mkdir -p "$STATE_DIR" && printf '%s\n' "$email" >>"$file"
+            fi
         done
-        echo "To turn on Chrome Sync, click the profile icon (top right) and choose an account."
+        if ((${#todo[@]})); then
+            echo "To turn on Chrome Sync, click the profile icon (top right) and choose an account."
+            echo "For the first account, Google can ask once more to verify that it is you when"
+            echo "Chrome turns on sync. That is expected."
+        fi
     else
+        bw_extension_prompt
         chrome_open https://accounts.google.com/
         echo "Sign in to Chrome in the window that opened (profile icon, top right)."
         read -rp "Press Enter when you are signed in. " _ <"$TTY"
@@ -604,10 +720,12 @@ ZT_NONE="(none)"
 # Fill ZT_IDS (and ZT_LABELS) from the note and a checklist, or ask for one ID.
 # Ticking no network is a valid answer: it returns 0 with ZT_IDS empty.
 zt_choose() {
-    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-}
+    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-} why
+    local format="Each line is '<label> <16-hex-id>', for example 'home 0123456789abcdef'."
     ZT_IDS=() ZT_LABELS=()
-    if [[ -n ${BW_SESSION:-} ]]; then
-        note=$(bw_field "$BW_ZT_ITEM" 2 notes)
+    why="No Bitwarden note '$BW_ZT_ITEM'. $format"
+    if [[ -n ${BW_SESSION:-} ]] && note=$(bw_field "$BW_ZT_ITEM" 2 notes); then
+        why="Bitwarden note '$BW_ZT_ITEM' has no valid line. $format"
     fi
     mapfile -t nets < <(zt_parse_note <<<"$note")
     if ((${#nets[@]})); then
@@ -621,7 +739,7 @@ zt_choose() {
             fi
         done
         picked=$(whiptail --title ZeroTier --separate-output --checklist \
-            "Networks to join:" 16 60 8 "${args[@]}" 2>&1 >"$TTY") || return 1
+            "Networks to join (Space ticks, Enter confirms):" 16 60 8 "${args[@]}" 2>&1 >"$TTY") || return 1
         for line in "${nets[@]}"; do
             label=${line% *} id=${line#* }
             in_list "$label" "${picked//$'\n'/ }" && ZT_LABELS+=("$label") && ZT_IDS+=("$id")
@@ -629,8 +747,8 @@ zt_choose() {
         CH[zerotier]=${ZT_LABELS[*]:-$ZT_NONE}
     else
         id=$(whiptail --title ZeroTier --inputbox \
-            "No Bitwarden note '$BW_ZT_ITEM'. ZeroTier network ID (16 hex digits):" \
-            10 70 2>&1 >"$TTY") || return 1
+            "$why"$'\n\n'"ZeroTier network ID (16 hex digits):" \
+            12 70 2>&1 >"$TTY") || return 1
         [[ $id =~ ^[0-9a-fA-F]{16}$ ]] || { warn "not a network ID"; return 1; }
         ZT_IDS=("${id,,}")
     fi
@@ -870,8 +988,10 @@ main() {
     set -uo pipefail
     mkdir -p "$STATE_DIR"
     LOG=$STATE_DIR/$(date +%F).log
-    exec > >(tee -a "$LOG") 2>&1
+    # tee ignores Ctrl+C, so that it is still there to log the summary.
+    exec > >(trap '' INT; exec tee -a "$LOG") 2>&1
     trap finish EXIT
+    trap_interrupt
     echo "setup.sh $MODE started $(date -Is) (unattended=$UNATTENDED)"
 
     run_step core sudo sudo_keepalive

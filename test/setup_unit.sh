@@ -34,6 +34,8 @@ printf '#!/bin/bash\n# setup: ZeroTier\n# setup-stage: login\n' >"$T/repo/instal
 printf '#!/bin/bash\n# setup: not me\n' >"$T/repo/setup.sh"
 
 export SETUP_DIR=$T/repo CHOICES_FILE=$T/choices SETUP_TTY=/dev/null SETUP_UNATTENDED=1
+# No check may touch a real first-login hook.
+export SETUP_AUTOSTART_FILE=$T/no-hook/setup.desktop
 # shellcheck source=../setup.sh
 source "$HERE/../setup.sh"
 
@@ -94,6 +96,15 @@ save_choices
 load_choices
 check "round trip" "b.sh gdrive|a.sh|shared|home lab" "${CH[on]}|${CH[off]}|${CH[profile]}|${CH[zerotier]}"
 
+# --- a run with saved choices says so, and names the way to change them
+check "saved choices: one line names the file and 'setup.sh apps'" \
+    "Saved choices: $CHOICES_FILE. To change the items, run: setup.sh apps" \
+    "$(UNATTENDED=1 MODE=full; choose_items | grep 'Saved choices')"
+check "saved choices, apps mode: names the file, not the command that runs" \
+    "Saved choices: $CHOICES_FILE." \
+    "$(UNATTENDED=1 MODE=apps; choose_items | grep 'Saved choices')"
+check "no saved choices: no line" 0 "$(UNATTENDED=1; CH=(); choose_items | grep -c 'Saved choices')"
+
 # --- attended menu reads the whiptail answer; apps mode keeps only new ticks
 SETUP_UNATTENDED=0 UNATTENDED=0
 before=${CH[on]}
@@ -108,6 +119,33 @@ check "planned" "yes no" "$(planned c.sh && echo yes) $(planned gdrive || echo n
 whiptail() { return 1; }
 choose_items
 check "cancel fails the menu" 1 "$?"
+
+# --- attended menu: a confirm screen lists the ticks; Back shows the same ticks again
+# The stub logs each call; --yesno answers come from $T/confirm-rcs, one per call.
+whiptail() {
+    if [[ " $* " == *" --yesno "* ]]; then
+        printf '%s\n' "${*//$'\n'/ }" >>"$T/wt-confirm"
+        local rc
+        rc=$(head -n1 "$T/confirm-rcs") && sed -i 1d "$T/confirm-rcs"
+        return "${rc:-0}"
+    fi
+    printf '%s\n' "$*" >>"$T/wt-list"
+    printf '%s' "${WT_OUT:-}" >&2
+}
+rm -f "$T/wt-confirm" "$T/wt-list"
+printf '1\n0\n' >"$T/confirm-rcs"
+WT_OUT=$'b.sh\nc.sh\n'
+choose_items
+check "confirm: Back, then Yes: the menu twice, the confirm twice" "0|2|2" \
+    "$?|$(wc -l <"$T/wt-list")|$(wc -l <"$T/wt-confirm")"
+check "confirm: the checklist says how to tick and confirm" 2 "$(grep -c 'Space ticks, Enter confirms' "$T/wt-list")"
+check "confirm: asks 'Start with these?' with Yes and Back" 2 \
+    "$(grep -c -- '--yes-button Yes --no-button Back .*Start with these?' "$T/wt-confirm")"
+check "confirm: lists the ticked items only" "1 1 0" \
+    "$(head -n1 "$T/wt-confirm" | grep -c 'b.sh') $(head -n1 "$T/wt-confirm" | grep -c 'New C') $(head -n1 "$T/wt-confirm" | grep -c 'a.sh')"
+check "confirm: Back keeps the ticks" "b.sh App B on|c.sh New C on|login_x.sh Log in to a thing off" \
+    "$(sed -n 2p "$T/wt-list" | grep -oE '(b.sh App B|c.sh New C|login_x.sh Log in to a thing) o[nf]+' | paste -sd'|')"
+check "confirm: the ticks after Yes" "b.sh c.sh" "$(printf '%s\n' "${!TICK[@]}" | sort | xargs)"
 
 # --- apps mode retries what did not install ok: done= holds only the ok items
 (
@@ -158,6 +196,7 @@ CH[zerotier]="lab"
 WT_OUT=$'home\n'
 zt_choose
 check "zt ids" "0123456789abcdef" "${ZT_IDS[*]}"
+check "zt checklist: says how to tick and confirm" 1 "$(grep -c 'Networks to join (Space ticks, Enter confirms):' "$T/wt_args")"
 check "zt saved" "home" "${CH[zerotier]}"
 check "zt defaults from saved" "home  off lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
 CH[zerotier]=""
@@ -194,6 +233,13 @@ check "zt old file with an empty answer: loads as 'not asked'" "home  on lab  on
 BW_NOTE="" WT_OUT=abcdefabcdefabcd
 zt_choose
 check "zt no note: asks for one id" "abcdefabcdefabcd" "${ZT_IDS[*]}"
+check "zt no note: the prompt names the note and its line format" 1 \
+    "$(grep -c "No Bitwarden note 'zerotier networks'.*'<label> <16-hex-id>'" "$T/wt_args")"
+BW_NOTE=$'home 123\nlab' WT_OUT=abcdefabcdefabcd
+zt_choose
+check "zt note with no valid line: says so, not 'no note'" "1|0|abcdefabcdefabcd" \
+    "$(grep -c "Bitwarden note 'zerotier networks' has no valid line.*'<label> <16-hex-id>', for example 'home 0123456789abcdef'" "$T/wt_args")|$(grep -c 'No Bitwarden note' "$T/wt_args")|${ZT_IDS[*]}"
+BW_NOTE=""
 WT_OUT=nothex
 zt_choose 2>/dev/null
 check "zt bad id fails" 1 "$?"
@@ -256,6 +302,35 @@ check "core fail exits 1" 1 "$?"
 check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T/summary")"
 check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
+
+# --- docker without sudo needs a new login for the docker group
+check "summary: a docker install ends with the log-out line" "Log out and in again to use docker without sudo." "$(
+    (STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | tail -n1
+)"
+check "summary: no docker install, no log-out line" 0 "$(
+    (STEPS=("ok optional b.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
+)"
+
+# --- Ctrl+C stops the whole run, not only the step that runs
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null
+    trap finish EXIT
+    trap_interrupt
+    run_step optional fine true
+    # shellcheck disable=SC2016 # eval expands it in the subshell
+    run_step optional slow eval 'kill -INT $BASHPID; sleep 0.2'
+    run_step optional never true
+) >"$T/int-out" 2>&1
+check "Ctrl+C: the run exits 130" 130 "$?"
+check "Ctrl+C: no step after it runs; it is marked" $'ok optional fine\nfail optional slow (interrupted)' "$(cat "$T/summary")"
+check "Ctrl+C: the summary marks the step" 1 "$(grep -c 'FAILED: slow (interrupted)' "$T/int-out")"
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null
+    trap finish EXIT
+    run_step optional child bash -c 'exit 130'
+    run_step optional never true
+) >/dev/null 2>&1
+check "a step that exits 130 (Ctrl+C in the child) stops the run" $'130|fail optional child (interrupted)' "$?|$(cat "$T/summary")"
 
 # --- switch_remotes: an HTTPS GitHub origin keeps its owner and repo over SSH
 export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
@@ -343,6 +418,58 @@ runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticke
 check "main apps: no Drive login, no Drive mount" \
     "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
 check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
+# A full run that exits 0 turns the first-login hook off, the way the hook does.
+hookcase() { # hookcase <mode or ""> <dotfiles rc> [no-hook|sudo-password]: run main with stubs; print rc|user file|system file; output in $T/hook-out
+    local H=$T/hook rc
+    rm -rf "$H" && mkdir -p "$H/sys" "$H/home"
+    [[ ${3:-} == no-hook ]] || : >"$H/sys/setup.desktop"
+    (
+        HOME=$H/home AUTOSTART_FILE=$H/sys/setup.desktop DRC=$2
+        UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/hook-choices SETUP_SUMMARY_FILE=
+        unset XDG_CONFIG_HOME
+        sudo() { [[ $1 == -n ]] && shift; "$@"; }
+        [[ ${3:-} == sudo-password ]] && sudo() { return 1; }
+        sudo_keepalive() { :; }
+        choose_profile() { :; }
+        check_hostname() { :; }
+        choose_items() { :; }
+        install_prereqs() { :; }
+        install_pixi() { :; }
+        install_chrome() { :; }
+        login_phase() { :; }
+        dotfiles() { return "$DRC"; }
+        app_phase() { :; }
+        switch_remotes() { :; }
+        notify-send() { :; }
+        main ${1:+"$1"}
+    ) 2>&1 | cat >"$T/hook-out" # cat waits for main's tee too
+    rc=${PIPESTATUS[0]}
+    echo "rc=$rc|$(paste -sd, "$H/home/.config/autostart/setup.desktop" 2>/dev/null)|$([[ -e $H/sys/setup.desktop ]] && echo there || echo gone)"
+}
+check "hook: a full run that exits 0 hides it for the user and removes the system file" \
+    "rc=0|[Desktop Entry],Hidden=true|gone" "$(hookcase "" 0)"
+check "hook: a failed full run leaves it on" "rc=1||there" "$(hookcase "" 1)"
+check "hook: an apps run leaves it on" "rc=0||there" "$(hookcase apps 0)"
+check "hook: no hook on this machine, nothing written" "rc=0||gone" "$(hookcase "" 0 no-hook)"
+check "hook: sudo needs a password: hidden for the user, the system file stays" \
+    "rc=0|[Desktop Entry],Hidden=true|there" "$(hookcase "" 0 sudo-password)"
+check "hook: sudo needs a password: names the command that removes it for new users" 1 \
+    "$(grep -cxF "To remove it for new users too: sudo rm $T/hook/sys/setup.desktop" "$T/hook-out")"
+# Ctrl+C in a login step stops main too: the app phase does not run.
+rm -f "$T/summary" "$T/apps-ran"
+(
+    UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/int-choices SETUP_SUMMARY_FILE=$T/summary
+    sudo_keepalive() { :; }
+    choose_items() { :; }
+    # shellcheck disable=SC2016 # eval expands it in the step
+    login_phase() { run_step optional chrome-signin eval 'kill -INT $BASHPID; sleep 0.2'; }
+    app_phase() { : >"$T/apps-ran"; }
+    notify-send() { :; }
+    main apps
+) >/dev/null 2>&1
+check "main: Ctrl+C in a login step exits 130, marks the step, runs no app" \
+    "rc=130|ok core sudo,ok core menu,fail optional chrome-signin (interrupted)|no apps" \
+    "rc=$?|$(paste -sd, "$T/summary" 2>/dev/null)|$([[ -e $T/apps-ran ]] && echo apps ran || echo no apps)"
 RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive install_bitwarden_extension.sh)
 check "app phase skips login items, zerotier and the Bitwarden extension" "run_script b.sh" "$(calls app_phase)"
 # The Bitwarden extension item runs after the Chrome step and before the logins,
@@ -636,7 +763,8 @@ vrun() { # vrun <command...>: run it with only the stubs; output in $T/vout, cal
         export HOME=$VH XDG_CONFIG_HOME=$VH/.config XDG_STATE_HOME=$VH/.local/state
         export XDG_CACHE_HOME=$VH/.cache XDG_DATA_HOME=$VH/.local/share PATH=$SB:$TL BW_SESSION=sess
         unset -f bw gh rclone notify-send
-        UNATTENDED=0 STEPS=() LOG=/dev/null GITHUB_OK=0
+        UNATTENDED=0 STEPS=() LOG=/dev/null GITHUB_OK=0 RUN_ITEMS=()
+        STATE_DIR=$VH/.local/state/setup CHROME_POLICY_DIR=$T/vpolicy
         "$@"
     ) >"$T/vout" 2>&1
 }
@@ -676,10 +804,63 @@ check "chrome sign-in: one window per account, in order" \
     "$(grep '^google-chrome' "$T/vlog" | paste -sd'|')"
 check "chrome sign-in: names the account, the passkey or the password" 2 \
     "$(grep -c "^Sign in to .*@example.com (with the Bitwarden passkey if the extension is installed, otherwise with the password).$" "$T/vout")"
+check "chrome sign-in: says that Google can ask once more for the first account" 1 \
+    "$(grep -c "Google can ask once more to verify that it is you" "$T/vout")"
 vrun eval 'GOOGLE_ACCOUNTS=(); chrome_signin'
 waitlog '^google-chrome' 1
 check "chrome sign-in: no accounts, one plain sign-in" "google-chrome --new-window https://accounts.google.com/" \
     "$(grep '^google-chrome' "$T/vlog")"
+
+# The Bitwarden extension: log in to it before the first Google sign-in.
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("ok optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+waitlog '^google-chrome' 2
+check "chrome sign-in, extension ticked: log in to it first" "Click the Bitwarden icon|Sign in to a@example.com" \
+    "$(grep -oE '^ *[0-9.]* *(Click the Bitwarden icon|Sign in to a@example.com)' "$T/vout" | sed 's/^ *[0-9.]* *//' | paste -sd'|')"
+check "chrome sign-in, extension ticked: names 'Log in with device' and the wait for the icon" "1|1" \
+    "$(grep -c "Log in with device" "$T/vout")|$(grep -c 'can take a minute to appear' "$T/vout")"
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("ok optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(); chrome_signin'
+waitlog '^google-chrome' 2
+check "chrome sign-in, extension ticked, no accounts: log in to it first" "Click the Bitwarden icon|Sign in to Chrome in the window" \
+    "$(grep -oE '^ *[0-9.]* *(Click the Bitwarden icon|Sign in to Chrome in the window)' "$T/vout" | sed 's/^ *[0-9.]* *//' | paste -sd'|')"
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("fail optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in, extension ticked but its install failed: no extension prompt" 0 "$(grep -c 'Click the Bitwarden icon' "$T/vout")"
+mkdir -p "$T/vpolicy" && : >"$T/vpolicy/bitwarden.json"
+vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in, extension installed earlier: log in to it first" 1 "$(grep -c 'Click the Bitwarden icon' "$T/vout")"
+rm -rf "$T/vpolicy"
+vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in, no extension: no extension prompt" 0 "$(grep -c 'Bitwarden icon' "$T/vout")"
+
+# Accounts that were signed in on an earlier run are skipped; SETUP_SIGNIN_AGAIN=1 forces them.
+printf '\n\n\n\n\n\n' >"$T/enters"
+SIGNED=$VH/.local/state/setup/google-signed-in
+rm -f "$SIGNED"
+vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in: no Enter (end of input) records nothing" "no file" "$([[ -e $SIGNED ]] && echo file || echo no file)"
+# Each read opens $TTY again, so this file answers 's' to every account.
+printf 's\n' >"$T/skip"
+vrun eval "TTY='$T/skip' GOOGLE_ACCOUNTS=(a@example.com); chrome_signin"
+check "chrome sign-in: 's' skips the account and records nothing" "no file|1" \
+    "$([[ -e $SIGNED ]] && echo file || echo no file)|$(grep -c '^Skipped a@example.com; the next run asks again.$' "$T/vout")"
+vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com b@example.com); chrome_signin"
+waitlog '^google-chrome' 2
+check "chrome sign-in: the signed-in accounts are recorded, emails only" $'a@example.com\nb@example.com' "$(cat "$SIGNED")"
+vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=('ok optional install_bitwarden_extension.sh') GOOGLE_ACCOUNTS=(a@example.com b@example.com c@example.com); chrome_signin"
+# The extension prompt opens about:blank first; wait for the AddSession window too.
+waitlog '^google-chrome' 2
+check "chrome sign-in, second run: only the new account opens" "google-chrome --new-window $(google_add_url c@example.com)" \
+    "$(grep '^google-chrome.*AddSession' "$T/vlog")"
+check "chrome sign-in, second run: one line names the skipped accounts and the override" 1 \
+    "$(grep -c "^Already signed in: a@example.com b@example.com (SETUP_SIGNIN_AGAIN=1 signs in again)." "$T/vout")"
+vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=('ok optional install_bitwarden_extension.sh') GOOGLE_ACCOUNTS=(a@example.com c@example.com); chrome_signin"
+sleep 0.2
+check "chrome sign-in, all done: no window, no extension prompt" "0|0" \
+    "$(grep -c '^google-chrome' "$T/vlog")|$(grep -c 'Bitwarden icon' "$T/vout")"
+SETUP_SIGNIN_AGAIN=1 vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com c@example.com); chrome_signin"
+waitlog '^google-chrome' 2
+check "chrome sign-in, SETUP_SIGNIN_AGAIN=1: every account again, no duplicate lines" "2|3" \
+    "$(grep -c '^google-chrome' "$T/vlog")|$(wc -l <"$SIGNED")"
+rm -f "$SIGNED"
 
 vault "" "$TOKEN"
 vrun github_login
@@ -787,6 +968,13 @@ rm -rf "$T/policy"
 vrun eval "CHROME_POLICY_DIR='$POL' install_chrome; echo rc=\$?"
 check "chrome step: writes no policy" "rc=0|no" "$(grep '^rc=' "$T/vout")|$([[ -e $T/policy ]] && echo yes || echo no)"
 sleep 0.3 # the background Chrome stubs finish before the temp dir goes
+
+# --- the first-login hooks: xfce4-terminal --hold keeps the window open, so
+# the hook's last line says how to close it, on every exit.
+for y in xubuntu-26.04.yaml xubuntu-26.04-vm.yaml; do
+    check "autoinstall/$y: the hook says how to close its window, on exit" 1 \
+        "$(grep -cE "^ +trap '.*echo \"Close this window \(×\) when you have read the summary.\"' EXIT$" "$HERE/../autoinstall/$y")"
+done
 
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))

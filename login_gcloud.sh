@@ -1,5 +1,6 @@
 #!/bin/bash
 # setup: Sign in to Google Cloud (gcloud and application default credentials)
+# setup-default: on
 # setup-stage: login
 #
 # Signs in to gcloud and writes the application default credentials in one

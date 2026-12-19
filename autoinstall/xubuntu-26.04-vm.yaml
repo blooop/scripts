@@ -65,6 +65,8 @@ autoinstall:
       #!/bin/bash
       # First-login hook of the test VM. Contract: test/README.md.
       serial() { echo "SETUP-VM: $*" > /dev/ttyS0 2>/dev/null || true; }
+      # xfce4-terminal --hold keeps this window open after the end: say so.
+      trap 'echo; echo "Close this window (×) when you have read the summary."' EXIT
       serial "desktop reached user=$USER"
       run=/mnt/setup-run
       if [ ! -e "$run/request" ]; then

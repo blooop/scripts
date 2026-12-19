@@ -31,7 +31,12 @@ docker-registry europe-docker.pkg.dev
   accounts go into one Chrome profile. With the Bitwarden extension, sign
   in with the passkey that it offers. Log in to the extension first; "Log in with
   device" saves typing the master password again. Without it, use the password.
-- `gcloud`: the account for `login_gcloud.sh`, if you ticked it in the menu.
+  After you press Enter for an account, `setup.sh` writes its email to
+  `~/.local/state/setup/google-signed-in`, and a later run skips that account.
+  If the sign-in fails, type `s` and Enter: `setup.sh` goes on to the next
+  account and does not write the email, so the next run asks again.
+  Set `SETUP_SIGNIN_AGAIN=1` to sign in to every account again.
+- `gcloud`: the account for `login_gcloud.sh` (ticked by default on a first run).
   It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
   Each run makes its account the active one and writes the application default
   credentials, so the last `gcloud` line wins. Most people need only one.
