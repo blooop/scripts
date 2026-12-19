@@ -341,6 +341,20 @@ check "summary: the session has the docker group, no log-out line" 0 "$(
 check "summary: a group that only contains 'docker' does not count" 1 "$(
     (ID_GROUPS="user dockerusers" STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
 )"
+# A Ctrl+C while the summary prints does not cut it short. The id stub sends it
+# after the step lines, before the docker line. The INT handler comes back after
+# the summary: notify-send logs it.
+check "summary: Ctrl+C while it prints is ignored, the handler comes back after it" \
+    "0|Log out and in again to use docker without sudo.|trap -- 'on_interrupt' SIGINT" "$(
+    (
+        P=$BASHPID STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=
+        id() { kill -INT "$P"; echo user; }
+        notify-send() { trap -p INT >"$T/int-trap"; }
+        trap finish EXIT
+        trap_interrupt
+    ) >"$T/sum-out" 2>&1
+    echo "$?|$(tail -n1 "$T/sum-out")|$(cat "$T/int-trap")"
+)"
 unset -f id
 unset ID_GROUPS
 

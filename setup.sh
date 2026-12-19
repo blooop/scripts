@@ -141,7 +141,10 @@ hook_off() {
 }
 
 finish() {
-    local rc=$? line status mark text="" failed=0
+    local rc=$? line status mark text="" failed=0 int_trap
+    # A Ctrl+C would cut the summary short: ignore it until the summary is out.
+    int_trap=$(trap -p INT)
+    trap '' INT
     ((CHOSEN)) && record_done
     for line in "${STEPS[@]}"; do
         [[ $line == "fail core "* ]] && failed=1
@@ -166,6 +169,7 @@ finish() {
     if has_step "ok optional install_docker.sh" && ! in_list docker "$(id -nG 2>/dev/null)"; then
         printf '\nLog out and in again to use docker without sudo.\n'
     fi
+    eval "${int_trap:-trap - INT}"
     if command -v notify-send >/dev/null 2>&1; then
         notify-send "Setup finished (exit $rc)" "${text:-All steps ok or skipped.}" 2>/dev/null || true
     fi
