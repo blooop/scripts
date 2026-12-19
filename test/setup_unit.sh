@@ -273,6 +273,8 @@ out=$(BW_FAIL=1 bw_field "$D" 1 username 2>&1); check "bw: a failed bw list is n
     "3 Bitwarden: could not list the items (vault locked, or a network error); setup.sh goes on without 'rclone gdrive oauth'." "$? $out"
 BW_JSON="You are not logged in."
 check "bw: output that is not JSON is a failed list" "|3" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
+BW_JSON='{}'
+check "bw: JSON that is not a list is a failed list" "|3" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
 check "bw: a failed list keeps the callers' fallback" "0|G=|1" "$(
     BW_FAIL=1 BW_SESSION=stub
     GOOGLE_ACCOUNTS=(stale@example.com)
