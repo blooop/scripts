@@ -1,0 +1,73 @@
+# scripts
+
+Install and setup scripts for a fresh Xubuntu 26.04 machine. `setup.sh` is the
+entry point. Its header lists the modes and the environment variables.
+`autoinstall/README.md` covers the installer, and `test/README.md` the VM test.
+
+## Bitwarden items that setup.sh reads
+
+`setup.sh` unlocks the Bitwarden CLI before any other login, then reads the items
+below. Each item is optional. When an item is missing, the step asks you or opens
+the browser, the same as with no vault.
+
+`setup.sh` looks up each item by its exact name and type. If the vault has no
+item with that name and type, or more than one, it says so and does not use any
+of them. An item called `old setup accounts` does not count as `setup accounts`.
+
+### `setup accounts` (secure note)
+
+The Google accounts to sign in to. One account per line, as `<kind> <email>`:
+
+```
+# lines that start with # are comments; blank lines are fine
+google you@example.com
+google you@work.example.com
+gcloud you@work.example.com
+```
+
+- `google`: Chrome opens the Google sign-in page with this email filled in, one
+  account at a time, and waits for Enter before it opens the next one. All the
+  accounts go into one Chrome profile. With the Bitwarden extension, sign
+  in with the passkey that it offers. Log in to the extension first; "Log in with
+  device" saves typing the master password again. Without it, use the password.
+- `gcloud`: the account for `login_gcloud.sh`, if you ticked it in the menu.
+  It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
+  Each run makes its account the active one and writes the application default
+  credentials, so the last `gcloud` line wins. Most people need only one.
+
+A line that does not fit gets a warning with its line number and is skipped.
+
+The menu item `install_bitwarden_extension.sh` (ticked by default) makes Chrome
+install the Bitwarden extension at its next start. It writes a managed policy to
+`/etc/opt/chrome/policies/managed/bitwarden.json`, after the Chrome step and
+before the sign-in. Untick it on a machine that does not use the extension; then
+sign in with the password. You can turn the extension off in `chrome://extensions`,
+but Chrome will not remove it while the policy file is there. Unticking the item
+later does not delete the file. Delete the file to remove the extension.
+
+### `github token` (login)
+
+The password field holds a GitHub personal access token (classic) with the scopes
+`repo`, `read:org`, `gist` and `admin:public_key`. `setup.sh` gives it to
+`gh auth login --with-token` on stdin, then runs `gh auth setup-git`. Without
+`admin:public_key`, `gh` cannot upload the new SSH key, and `setup.sh` falls back
+to a browser login to get that scope. A fine-grained token works for the login,
+but `gh` warns that some commands fail with one. If `gh` refuses the token, the
+usual browser login runs.
+
+### `rclone gdrive oauth` (login)
+
+Your own Google OAuth client for the Drive mount. The username is the client ID
+(`123456789012-abc.apps.googleusercontent.com`), the password is the client
+secret. The Drive login still opens the browser once to give rclone access.
+
+### `zerotier networks` (secure note)
+
+One network per line, as `<label> <16-hex-digit network ID>`:
+
+```
+home 0123456789abcdef
+lab fedcba9876543210
+```
+
+`setup.sh` shows the labels as a checklist and joins the networks you tick.

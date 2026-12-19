@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Unit checks for setup.sh: header parser, menu defaults, saved choices,
-# apps mode, ZeroTier note parser and the summary. No root, no network.
+# apps mode, ZeroTier note parser, the logins that the Bitwarden vault feeds
+# and the summary. No root, no network.
 #   bash test/setup_unit.sh
 
 # Stubs are called by setup.sh, and globals are read by it.
@@ -202,14 +203,14 @@ login() { printf '{"name":"%s","type":%s,"notes":"%s","login":{"username":"%s","
 D="rclone gdrive oauth"
 BW_JSON="[]"
 check "bw: zero matches" "|1" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
-out=$(bw_field "$D" 1 username 2>&1); check "bw: zero matches says so" "Bitwarden: no item named 'rclone gdrive oauth' of type 1; asking instead." "$out"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: zero matches says so" "Bitwarden: no item named 'rclone gdrive oauth' of type 1; setup.sh goes on without it." "$out"
 BW_JSON="[$(login "$D" 1 "" id1 sec1)]"
 check "bw: one exact, username" "id1" "$(bw_field "$D" 1 username)"
 check "bw: one exact, password" "sec1" "$(bw_field "$D" 1 password)"
 BW_JSON="[$(login "old $D" 1 "" x x), $(login other 2 "see $D" x x), $(login "$D" 1 "" id2 sec2)]"
 check "bw: exact among loose matches" "id2" "$(bw_field "$D" 1 username)"
 BW_JSON="[$(login "$D" 1 "" a a), $(login "$D" 1 "" b b)]"
-out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; asking instead." "$? $out"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; setup.sh goes on without it." "$? $out"
 BW_JSON="[$(login "$D" 2 "" id3 sec3)]"
 bw_field "$D" 1 username >/dev/null 2>&1
 check "bw: right name, wrong type" 1 "$?"
@@ -304,6 +305,8 @@ fullogin() { # fullogin <chrome 0|1>: attended full-mode login_phase, GitHub log
     : >"$T/calls"
     (
         UNATTENDED=0 MODE=full RUN_ITEMS=() STEPS=() LOG=/dev/null SETUP_SUMMARY_FILE=$T/summary CHOSEN=0 PATH=$bin
+        bw_unlock() { echo bw_unlock >>"$T/calls"; }
+        load_accounts() { :; }
         chrome_signin() { echo chrome_signin >>"$T/calls"; }
         github_login() { echo github_login >>"$T/calls"; return 1; }
         notify-send() { :; }
@@ -313,9 +316,9 @@ fullogin() { # fullogin <chrome 0|1>: attended full-mode login_phase, GitHub log
     echo "rc=$?|$(paste -sd, "$T/calls")|$(paste -sd, "$T/summary")"
 }
 check "attended full login: a failed GitHub login stops the run" \
-    "rc=1|chrome_signin,github_login|ok optional chrome-signin,fail core github-login" "$(fullogin 1)"
+    "rc=1|bw_unlock,chrome_signin,github_login|ok optional bitwarden,ok optional chrome-signin,fail core github-login" "$(fullogin 1)"
 check "attended full login: no Chrome, no sign-in" \
-    "rc=1|github_login|fail core github-login" "$(fullogin 0)"
+    "rc=1|bw_unlock,github_login|ok optional bitwarden,fail core github-login" "$(fullogin 0)"
 runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticked; print rc|summary
     rm -f "$T/summary"
     (
@@ -340,8 +343,36 @@ runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticke
 check "main apps: no Drive login, no Drive mount" \
     "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
 check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
-RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive)
-check "app phase skips login items and zerotier" "run_script b.sh" "$(calls app_phase)"
+RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive install_bitwarden_extension.sh)
+check "app phase skips login items, zerotier and the Bitwarden extension" "run_script b.sh" "$(calls app_phase)"
+# The Bitwarden extension item runs after the Chrome step and before the logins,
+# once; an unticked item does not run at all.
+printf '#!/bin/bash\n# setup: ext\n# setup-default: on\n' >"$T/repo/install_bitwarden_extension.sh"
+extorder() { # extorder <ticked items...>: run main (full) with stubs; print the order of the calls
+    : >"$T/order"
+    (
+        UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/ext-choices SETUP_SUMMARY_FILE=
+        TICKED=("$@")
+        sudo_keepalive() { :; }
+        choose_profile() { :; }
+        check_hostname() { :; }
+        choose_items() { local i; for i in "${TICKED[@]}"; do TICK[$i]=1; done; }
+        install_prereqs() { :; }
+        install_pixi() { :; }
+        install_chrome() { echo chrome >>"$T/order"; }
+        login_phase() { echo login >>"$T/order"; }
+        run_script() { echo "$1" >>"$T/order"; }
+        dotfiles() { :; }
+        switch_remotes() { :; }
+        notify-send() { :; }
+        main
+    ) >/dev/null 2>&1
+    paste -sd, "$T/order"
+}
+check "main: the Bitwarden extension runs after Chrome, before the logins, once" \
+    "chrome,install_bitwarden_extension.sh,login,a.sh" "$(extorder install_bitwarden_extension.sh a.sh)"
+check "main: an unticked Bitwarden extension item does not run" "chrome,login,a.sh" "$(extorder a.sh)"
+rm -f "$T/repo/install_bitwarden_extension.sh"
 CHEZMOI_SRC=$T/chezmoi GITHUB_OK=1
 check "dotfiles: SSH after a GitHub login" "git clone $DOTFILES_SSH_URL $CHEZMOI_SRC" "$(calls dotfiles)"
 check "dotfiles: a chosen ref clones HTTPS" "git clone --branch x $DOTFILES_URL $CHEZMOI_SRC" "$(DOTFILES_REF=x calls dotfiles)"
@@ -554,6 +585,191 @@ EOF
 else
     echo "SKIP one-liner tty check: no script(1)"
 fi
+
+# --- logins fed by the Bitwarden vault. Every outside command is a stub in
+# $SB. PATH is only $SB and a few plain tools in $TL, and HOME and the XDG
+# dirs are in $T, so no check can reach a real bw, gh, gcloud, Chrome or sudo.
+SB=$T/stubs TL=$T/tools VH=$T/vhome
+mkdir -p "$SB" "$TL" "$VH"
+for tool in bash python3 cat mkdir chmod rm mktemp hostname date sed grep tee head tail paste sort env touch dirname stat sleep; do
+    ln -s "$(type -P "$tool")" "$TL/$tool"
+done
+mkstub() { # mkstub <name> [body]: a stub that logs "<name> <args>" to $T/vlog, then runs body
+    printf '#!%s\necho "%s $*" >>"%s/vlog"\n%s\n' "$TL/bash" "$1" "$T" "${2:-}" >"$SB/$1"
+    chmod +x "$SB/$1"
+}
+mkstub bw "case \"\$1 \$2\" in
+    'unlock --check'|sync*) exit 0 ;;
+    'list items') cat '$T/vault.json' ;;
+    *) exit 1 ;;
+esac"
+mkstub gh "case \"\$1 \$2\" in
+    'auth status') exit 1 ;;
+    'auth login') case \" \$* \" in *' --with-token '*) cat >'$T/gh-stdin'; exit \${GH_LOGIN_RC:-0} ;; esac ;;
+    'api meta') echo 'ssh-ed25519 AAAAstub' ;;
+    'auth setup-git') exit \${GH_SETUPGIT_RC:-0} ;;
+esac
+exit 0"
+mkstub ssh "echo \"Hi! You've successfully authenticated\""
+mkstub ssh-keygen "[ \"\$1\" = -F ] && exit 1
+prev=; for a; do [ \"\$prev\" = -f ] && touch \"\$a\" \"\$a.pub\"; prev=\$a; done; exit 0"
+mkstub sudo 'exec "$@"'
+for s in google-chrome xdg-settings gcloud pixi apt-get notify-send rclone; do mkstub "$s"; done
+TOKEN=ghp_TESTONLY0000000000000000000000000000
+vault() { # vault <accounts note> <github token>: write the stub vault; "" leaves an item out
+    ACC=$1 TOK=$2 python3 -c 'import json, os
+v = [{"name": "zerotier networks", "type": 2, "notes": "home 0123456789abcdef"},
+     {"name": "old setup accounts", "type": 2, "notes": "google old@example.com"}]
+if os.environ["ACC"]:
+    v.append({"name": "setup accounts", "type": 2, "notes": os.environ["ACC"]})
+if os.environ["TOK"]:
+    v.append({"name": "github token", "type": 1, "login": {"username": "", "password": os.environ["TOK"]}})
+print(json.dumps(v))' >"$T/vault.json"
+}
+vrun() { # vrun <command...>: run it with only the stubs; output in $T/vout, calls in $T/vlog
+    : >"$T/vlog"
+    rm -f "$T/gh-stdin"
+    (
+        export HOME=$VH XDG_CONFIG_HOME=$VH/.config XDG_STATE_HOME=$VH/.local/state
+        export XDG_CACHE_HOME=$VH/.cache XDG_DATA_HOME=$VH/.local/share PATH=$SB:$TL BW_SESSION=sess
+        unset -f bw gh rclone notify-send
+        UNATTENDED=0 STEPS=() LOG=/dev/null GITHUB_OK=0
+        "$@"
+    ) >"$T/vout" 2>&1
+}
+waitlog() { # waitlog <pattern> <count>: Chrome starts in the background; wait up to 3 s for its calls
+    local _
+    for _ in $(seq 30); do
+        (($(grep -c "$1" "$T/vlog") >= $2)) && return 0
+        sleep 0.1
+    done
+}
+ACCOUNTS=$'# work and home\r\ngoogle a+b@example.com\r\n\r\ngcloud work@example.com\n  # indented comment\ngoogle two words@example.com\nyahoo x@example.com\ngoogle not-an-email\ngoogle c@example.com'
+
+check "accounts note: kinds, comments, CR, bad lines skipped, no final newline" \
+    $'google a+b@example.com\ngcloud work@example.com\ngoogle c@example.com' \
+    "$(accounts_parse_note <<<"$ACCOUNTS" 2>/dev/null)"
+check "accounts note: a bad line warns with its number, not its text" \
+    "WARNING: Bitwarden note 'setup accounts', line 6 is not '<google|gcloud> <email>'; skipped.|3|0" \
+    "$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | head -1)|$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | wc -l)|$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | grep -c example.com)"
+
+vault "$ACCOUNTS" ""
+# shellcheck disable=SC2016 # eval expands it in vrun
+vrun eval 'load_accounts; echo "G=${GOOGLE_ACCOUNTS[*]}|C=${GCLOUD_ACCOUNTS[*]}"'
+check "load_accounts: exact note only, split by kind" "G=a+b@example.com c@example.com|C=work@example.com" "$(grep '^G=' "$T/vout")"
+vault "" ""
+# shellcheck disable=SC2016
+vrun eval 'GOOGLE_ACCOUNTS=(stale@example.com); load_accounts; echo "G=${GOOGLE_ACCOUNTS[*]}|C=${GCLOUD_ACCOUNTS[*]}"'
+check "load_accounts: no note, no accounts" "G=|C=" "$(grep '^G=' "$T/vout")"
+
+check "google_add_url: email filled in and encoded" \
+    "https://accounts.google.com/AddSession?Email=a%2Bb@example.com&continue=https%3A%2F%2Fmyaccount.google.com%2F" \
+    "$(google_add_url a+b@example.com)"
+
+vrun eval 'GOOGLE_ACCOUNTS=(a+b@example.com c@example.com); chrome_signin'
+waitlog '^google-chrome' 2
+check "chrome sign-in: one window per account, in order" \
+    "google-chrome --new-window $(google_add_url a+b@example.com)|google-chrome --new-window $(google_add_url c@example.com)" \
+    "$(grep '^google-chrome' "$T/vlog" | paste -sd'|')"
+check "chrome sign-in: names the account, the passkey or the password" 2 \
+    "$(grep -c "^Sign in to .*@example.com (with the Bitwarden passkey if the extension is installed, otherwise with the password).$" "$T/vout")"
+vrun eval 'GOOGLE_ACCOUNTS=(); chrome_signin'
+waitlog '^google-chrome' 1
+check "chrome sign-in: no accounts, one plain sign-in" "google-chrome --new-window https://accounts.google.com/" \
+    "$(grep '^google-chrome' "$T/vlog")"
+
+vault "" "$TOKEN"
+vrun github_login
+check "gh: token from the vault, on stdin only" "$TOKEN|0|0" \
+    "$(cat "$T/gh-stdin" 2>/dev/null | tr -d '\n')|$(grep -c "$TOKEN" "$T/vlog")|$(grep -c "$TOKEN" "$T/vout")"
+check "gh: token login, then setup-git, no browser" \
+    "gh auth login --hostname github.com --git-protocol ssh --with-token|gh auth setup-git --hostname github.com|0" \
+    "$(grep -E '^gh auth (login|setup-git)' "$T/vlog" | paste -sd'|')|$(grep -c -- '--web' "$T/vlog")"
+GH_LOGIN_RC=1 vrun github_login
+check "gh: a refused token falls back to the browser" "1|1|gh auth login --hostname github.com --git-protocol ssh --web --skip-ssh-key --scopes admin:public_key" \
+    "$(grep -c 'gh refused the token' "$T/vout")|$(grep -c -- '--with-token' "$T/vlog")|$(grep -- '--web' "$T/vlog")"
+vault "" ""
+vrun github_login
+check "gh: no token item, browser login only" "0|gh auth login --hostname github.com --git-protocol ssh --web --skip-ssh-key --scopes admin:public_key" \
+    "$(grep -c -- '--with-token' "$T/vlog")|$(grep '^gh auth login' "$T/vlog")"
+
+REPO=$(cd "$HERE/.." && pwd)
+vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(work@example.com other@example.com); gcloud_login"
+check "gcloud: one login per account from the note" \
+    "gcloud auth login --update-adc work@example.com|gcloud auth login --update-adc other@example.com" \
+    "$(grep '^gcloud' "$T/vlog" | paste -sd'|')"
+vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(); gcloud_login"
+check "gcloud: no account in the note, one plain login" "gcloud auth login --update-adc" "$(grep '^gcloud' "$T/vlog")"
+
+POL=$T/policy/managed
+vrun eval "CHROME_POLICY_DIR='$POL' bash '$REPO/install_bitwarden_extension.sh'"
+check "chrome policy: Bitwarden extension, normal_installed, Web Store update URL, mode 644" \
+    "nngceckbapebfimnlniiiahkandclblb normal_installed https://clients2.google.com/service/update2/crx|644" \
+    "$(python3 -c 'import json, sys
+s = json.load(open(sys.argv[1]))["ExtensionSettings"]
+for k, v in s.items(): print(k, v["installation_mode"], v["update_url"])' "$POL/bitwarden.json")|$(stat -c %a "$POL/bitwarden.json")"
+vrun eval "CHROME_POLICY_DIR='$POL' bash '$REPO/install_bitwarden_extension.sh'; echo rc=\$?"
+check "chrome policy: a second run writes nothing" "0|rc=0" "$(grep -c '^sudo' "$T/vlog")|$(grep '^rc=' "$T/vout")"
+
+# The whole attended login phase: Bitwarden first, then Chrome, GitHub, gcloud.
+vault "$ACCOUNTS" "$TOKEN"
+vrun eval "SETUP_DIR='$REPO' MODE=full RUN_ITEMS=(login_gcloud.sh) STAGE=([login_gcloud.sh]=login); login_phase; echo \"steps=\${STEPS[*]}\""
+waitlog '^google-chrome' 2
+check "login phase: steps in order" \
+    "steps=ok optional bitwarden ok optional chrome-signin ok core github-login ok optional login_gcloud.sh" \
+    "$(grep '^steps=' "$T/vout")"
+check "login phase: the vault is read before the first GitHub call" "bw" \
+    "$(grep -E '^(bw|gh) ' "$T/vlog" | head -1 | cut -d' ' -f1)"
+check "login phase: Chrome got the accounts, gcloud the work account" \
+    "2|gcloud auth login --update-adc work@example.com" \
+    "$(grep -c '^google-chrome --new-window https://accounts.google.com/AddSession' "$T/vlog")|$(grep '^gcloud' "$T/vlog")"
+
+# Unattended: the same vault, and no stub runs at all.
+vrun eval "UNATTENDED=1 MODE=full RUN_ITEMS=(login_gcloud.sh gdrive) STAGE=([login_gcloud.sh]=login [gdrive]=login); login_phase"
+check "unattended login phase: no bw, Chrome, gh or gcloud call" "" "$(cat "$T/vlog")"
+
+# Apps mode with only gcloud ticked still unlocks Bitwarden for the gcloud account.
+vault "$ACCOUNTS" ""
+vrun eval "SETUP_DIR='$REPO' MODE=apps RUN_ITEMS=(login_gcloud.sh) STAGE=([login_gcloud.sh]=login); login_phase"
+check "apps login phase, gcloud only: the note gives the account" "gcloud auth login --update-adc work@example.com" \
+    "$(grep '^gcloud' "$T/vlog")"
+
+# A token item with an empty password: a warning, then the browser login.
+python3 -c 'import json; print(json.dumps([{"name": "github token", "type": 1, "login": {"username": "", "password": ""}}]))' >"$T/vault.json"
+vrun github_login
+check "gh: an empty token warns and uses the browser" "1|0|1" \
+    "$(grep -c 'has no password; using the browser' "$T/vout")|$(grep -c -- '--with-token' "$T/vlog")|$(grep -c -- '--web' "$T/vlog")"
+
+# The token login worked but setup-git failed: a warning, and no browser login.
+vault "" "$TOKEN"
+# shellcheck disable=SC2016 # eval expands it in vrun
+GH_SETUPGIT_RC=1 vrun eval 'github_login; echo rc=$?'
+check "gh: a failed setup-git after a token login starts no browser login" "rc=0|0|1" \
+    "$(grep '^rc=' "$T/vout")|$(grep -c -- '--web' "$T/vlog")|$(grep -c 'setup-git failed' "$T/vout")"
+
+# Bitwarden fails to unlock: the step fails, the other logins run as before.
+vault "$ACCOUNTS" "$TOKEN"
+vrun eval "BW_SESSION= MODE=full RUN_ITEMS=(); login_phase; echo \"steps=\${STEPS[*]}\""
+waitlog '^google-chrome' 1
+check "login phase, Bitwarden locked: plain Chrome sign-in and browser gh login" \
+    "steps=fail optional bitwarden ok optional chrome-signin ok core github-login|google-chrome --new-window https://accounts.google.com/|1" \
+    "$(grep '^steps=' "$T/vout")|$(grep '^google-chrome' "$T/vlog")|$(grep -c -- '--web' "$T/vlog")"
+
+# gcloud_login: a failed first account still runs the second, and the step fails.
+# shellcheck disable=SC2016 # the stub expands it
+mkstub gcloud '[ "$4" = bad@example.com ] && exit 1; exit 0'
+vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(bad@example.com work@example.com); gcloud_login; echo rc=\$?"
+check "gcloud: a failed account does not stop the next, and the step fails" "2|rc=1" \
+    "$(grep -c '^gcloud' "$T/vlog")|$(grep '^rc=' "$T/vout")"
+mkstub gcloud
+
+# The policy cannot be written: the item fails, and the Chrome step does not write it.
+vrun eval "CHROME_POLICY_DIR=/proc/no-such-dir bash '$REPO/install_bitwarden_extension.sh'; echo rc=\$?"
+check "chrome policy: a write failure fails the item" "rc=1" "$(grep '^rc=' "$T/vout")"
+rm -rf "$T/policy"
+vrun eval "CHROME_POLICY_DIR='$POL' install_chrome; echo rc=\$?"
+check "chrome step: writes no policy" "rc=0|no" "$(grep '^rc=' "$T/vout")|$([[ -e $T/policy ]] && echo yes || echo no)"
+sleep 0.3 # the background Chrome stubs finish before the temp dir goes
 
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))

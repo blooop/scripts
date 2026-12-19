@@ -5,7 +5,13 @@
 # Signs in to gcloud and writes the application default credentials in one
 # browser login. The dotfiles pixi manifest installs gcloud into ~/.pixi/bin;
 # before the dotfiles exist, `pixi exec` runs gcloud from conda-forge.
-# Extra arguments go to `gcloud auth login`.
+#
+#   login_gcloud.sh [ACCOUNT] [FLAGS...]
+#
+# ACCOUNT (an email) and any other arguments go to `gcloud auth login`, so
+# the browser login is for that account. setup.sh passes the gcloud accounts
+# from its Bitwarden note here, one run per account; the last run sets the
+# active account and the application default credentials.
 
 set -euo pipefail
 
