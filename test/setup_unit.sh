@@ -303,13 +303,24 @@ check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T
 check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
 
-# --- docker without sudo needs a new login for the docker group
+# --- docker without sudo needs a new login for the docker group, unless this
+# session has the group already. id prints $ID_GROUPS for `id -nG`.
+id() { [[ $* == -nG ]] && echo "${ID_GROUPS:-}"; }
+ID_GROUPS="user adm sudo"
 check "summary: a docker install ends with the log-out line" "Log out and in again to use docker without sudo." "$(
     (STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | tail -n1
 )"
 check "summary: no docker install, no log-out line" 0 "$(
     (STEPS=("ok optional b.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
 )"
+check "summary: the session has the docker group, no log-out line" 0 "$(
+    (ID_GROUPS="user adm docker sudo" STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
+)"
+check "summary: a group that only contains 'docker' does not count" 1 "$(
+    (ID_GROUPS="user dockerusers" STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
+)"
+unset -f id
+unset ID_GROUPS
 
 # --- Ctrl+C stops the whole run, not only the step that runs
 (

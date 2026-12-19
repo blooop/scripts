@@ -161,8 +161,9 @@ finish() {
         printf '  %s %s\n' "$mark" "${line#* * }"
         [[ $status == fail ]] && text+="failed: ${line#* * }"$'\n'
     done
-    # The docker group counts only from the next login.
-    if has_step "ok optional install_docker.sh"; then
+    # The docker group counts only from the next login. `id -nG` with no user
+    # gives the groups of this process, not the ones in /etc/group.
+    if has_step "ok optional install_docker.sh" && ! in_list docker "$(id -nG 2>/dev/null)"; then
         printf '\nLog out and in again to use docker without sudo.\n'
     fi
     if command -v notify-send >/dev/null 2>&1; then
