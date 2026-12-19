@@ -34,7 +34,7 @@ docker-registry europe-docker.pkg.dev
   After you press Enter for an account, `setup.sh` writes its email to
   `~/.local/state/setup/google-signed-in`, and a later run skips that account.
   Set `SETUP_SIGNIN_AGAIN=1` to sign in to every account again.
-- `gcloud`: the account for `login_gcloud.sh`, if you ticked it in the menu.
+- `gcloud`: the account for `login_gcloud.sh` (ticked in the menu by default).
   It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
   Each run makes its account the active one and writes the application default
   credentials, so the last `gcloud` line wins. Most people need only one.
