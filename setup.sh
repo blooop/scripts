@@ -480,8 +480,12 @@ load_accounts() {
     done < <(accounts_parse_note <<<"$note")
 }
 
+# ssh -T git@github.com exits 1 even when the key works (GitHub gives no shell),
+# so test its output, not its status: in a pipe under pipefail, the 1 would win.
 github_ssh_ok() {
-    ssh -o BatchMode=yes -T git@github.com 2>&1 | grep -q 'successfully authenticated'
+    local out
+    out=$(ssh -o BatchMode=yes -T git@github.com 2>&1)
+    [[ $out == *"successfully authenticated"* ]]
 }
 
 github_known_hosts() {
