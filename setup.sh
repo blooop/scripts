@@ -430,8 +430,26 @@ install_prereqs() {
     # On a new machine, unattended-upgrades often holds the apt lock in the first
     # minutes after boot: wait for it, and say why the step is slow.
     echo "apt waits up to 10 minutes if background updates hold the lock."
-    sudo apt-get -o DPkg::Lock::Timeout=600 update &&
+    apt_update_wait &&
         sudo apt-get -o DPkg::Lock::Timeout=600 install -y git curl python3
+}
+
+# apt_update_wait: apt-get update. DPkg::Lock::Timeout covers only the dpkg
+# lock; update takes the lists lock and fails at once while the Software
+# Updater or apt-daily holds it. So retry every 10 s, for up to 10 minutes,
+# while the failure is a held lock. Any other failure returns at once.
+apt_update_wait() {
+    local out rc i
+    for ((i = 0; i < 60; i++)); do
+        out=$(sudo apt-get -o DPkg::Lock::Timeout=600 update 2>&1)
+        rc=$?
+        printf '%s\n' "$out"
+        ((rc == 0)) && return 0
+        [[ $out == *"Could not get lock"* ]] || return "$rc"
+        ((i == 0)) && echo "Another program (the Software Updater, or background updates) holds the apt lock. Waiting for it..."
+        sleep 10
+    done
+    return "$rc"
 }
 
 install_pixi() {
