@@ -221,17 +221,33 @@ item_default() {
 }
 
 # Fill TICK from the menu (or from the defaults when unattended) and save the answers.
+# Attended: a confirm screen lists the ticked items, so an Enter pressed too
+# soon does not start the run. Back shows the checklist again with the same ticks.
 choose_items() {
-    local item args=() picked on="" off=""
+    local item args picked list on="" off=""
+    local -A cur=()
     TICK=()
     if attended; then
-        for item in "${ITEMS[@]}"; do
-            args+=("$item" "${DESC[$item]}" "$(item_default "$item")")
+        for item in "${ITEMS[@]}"; do cur[$item]=$(item_default "$item"); done
+        while :; do
+            args=()
+            for item in "${ITEMS[@]}"; do args+=("$item" "${DESC[$item]}" "${cur[$item]}"); done
+            picked=$(whiptail --title "Laptop setup" --separate-output --checklist \
+                "Choose what to install (Space ticks, Enter confirms):" 24 78 15 \
+                "${args[@]}" 2>&1 >"$TTY") || return 1
+            list=""
+            for item in "${ITEMS[@]}"; do
+                if in_list "$item" "${picked//$'\n'/ }"; then
+                    cur[$item]=on
+                    list+="  $item: ${DESC[$item]}"$'\n'
+                else
+                    cur[$item]=off
+                fi
+            done
+            ontty whiptail --title "Laptop setup" --yes-button Yes --no-button Back --scrolltext \
+                --yesno "Start with these?"$'\n\n'"${list:-  (nothing ticked)}" 24 78 && break
         done
-        picked=$(whiptail --title "Laptop setup" --separate-output --checklist \
-            "Choose what to install (space ticks, Enter confirms):" 24 78 15 \
-            "${args[@]}" 2>&1 >"$TTY") || return 1
-        for item in $picked; do TICK[$item]=1; done
+        for item in "${ITEMS[@]}"; do [[ ${cur[$item]} == on ]] && TICK[$item]=1; done
     else
         for item in "${ITEMS[@]}"; do
             [[ $(item_default "$item") == on ]] && TICK[$item]=1

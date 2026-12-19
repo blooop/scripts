@@ -109,6 +109,33 @@ whiptail() { return 1; }
 choose_items
 check "cancel fails the menu" 1 "$?"
 
+# --- attended menu: a confirm screen lists the ticks; Back shows the same ticks again
+# The stub logs each call; --yesno answers come from $T/confirm-rcs, one per call.
+whiptail() {
+    if [[ " $* " == *" --yesno "* ]]; then
+        printf '%s\n' "${*//$'\n'/ }" >>"$T/wt-confirm"
+        local rc
+        rc=$(head -n1 "$T/confirm-rcs") && sed -i 1d "$T/confirm-rcs"
+        return "${rc:-0}"
+    fi
+    printf '%s\n' "$*" >>"$T/wt-list"
+    printf '%s' "${WT_OUT:-}" >&2
+}
+rm -f "$T/wt-confirm" "$T/wt-list"
+printf '1\n0\n' >"$T/confirm-rcs"
+WT_OUT=$'b.sh\nc.sh\n'
+choose_items
+check "confirm: Back, then Yes: the menu twice, the confirm twice" "0|2|2" \
+    "$?|$(wc -l <"$T/wt-list")|$(wc -l <"$T/wt-confirm")"
+check "confirm: the checklist says how to tick and confirm" 2 "$(grep -c 'Space ticks, Enter confirms' "$T/wt-list")"
+check "confirm: asks 'Start with these?' with Yes and Back" 2 \
+    "$(grep -c -- '--yes-button Yes --no-button Back .*Start with these?' "$T/wt-confirm")"
+check "confirm: lists the ticked items only" "1 1 0" \
+    "$(head -n1 "$T/wt-confirm" | grep -c 'b.sh') $(head -n1 "$T/wt-confirm" | grep -c 'New C') $(head -n1 "$T/wt-confirm" | grep -c 'a.sh')"
+check "confirm: Back keeps the ticks" "b.sh App B on|c.sh New C on|login_x.sh Log in to a thing off" \
+    "$(sed -n 2p "$T/wt-list" | grep -oE '(b.sh App B|c.sh New C|login_x.sh Log in to a thing) o[nf]+' | paste -sd'|')"
+check "confirm: the ticks after Yes" "b.sh c.sh" "$(printf '%s\n' "${!TICK[@]}" | sort | xargs)"
+
 # --- apps mode retries what did not install ok: done= holds only the ok items
 (
     TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CH[done]="a.sh b.sh" CHOSEN=1
