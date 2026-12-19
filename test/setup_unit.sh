@@ -886,6 +886,9 @@ check "gh: a new key opens the keys page and names Configure SSO" \
     "1|google-chrome --new-window https://github.com/settings/keys|1" \
     "$(grep -c '^gh ssh-key add' "$T/vlog")|$(grep '^google-chrome' "$T/vlog")|$(grep -c "click 'Configure SSO' next to the key" "$T/vout")"
 
+vrun install_prereqs
+check "prereqs: both apt-get calls wait for the apt lock" 2 "$(grep -c '^apt-get -o DPkg::Lock::Timeout=600 ' "$T/vlog")"
+
 REPO=$(cd "$HERE/.." && pwd)
 vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(work@example.com other@example.com); gcloud_login"
 check "gcloud: one login per account from the note" \

@@ -422,7 +422,11 @@ install_prereqs() {
     # git and curl: the one-liner installs git, but not every route runs it, and
     # many install scripts use curl. python3: bw_field parses bw's JSON with it,
     # and a minimal Ubuntu image has none.
-    sudo apt-get update && sudo apt-get install -y git curl python3
+    # On a new machine, unattended-upgrades often holds the apt lock in the first
+    # minutes after boot: wait for it, and say why the step is slow.
+    echo "apt waits up to 10 minutes if background updates hold the lock."
+    sudo apt-get -o DPkg::Lock::Timeout=600 update &&
+        sudo apt-get -o DPkg::Lock::Timeout=600 install -y git curl python3
 }
 
 install_pixi() {
@@ -437,7 +441,7 @@ install_chrome() {
         (cd "$tmp" && bash "$SETUP_DIR/install_chrome.sh") || rc=$?
         rm -rf "$tmp"
         # An install_chrome.sh that uses `dpkg -i` leaves dependencies out; apt fixes that here.
-        sudo apt-get install -f -y
+        sudo apt-get -o DPkg::Lock::Timeout=600 install -f -y
         if ! command -v google-chrome >/dev/null; then
             ((rc)) && return "$rc"
             return 1
