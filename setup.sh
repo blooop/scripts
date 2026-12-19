@@ -365,7 +365,8 @@ install_chrome() {
             return 1
         fi
     fi
-    chrome_policy
+    chrome_policy || warn "could not write the Chrome policy; install the Bitwarden extension by hand."
+    return 0
 }
 
 # chrome_policy: a managed Chrome policy that installs the Bitwarden extension
@@ -454,7 +455,7 @@ except ValueError:
 hits = [i for i in items if i.get("name") == name and i.get("type") == kind]
 if len(hits) != 1:
     what = "no" if not hits else str(len(hits))
-    sys.exit(f"Bitwarden: {what} item named {name!r} of type {kind}; asking instead.")
+    sys.exit(f"Bitwarden: {what} item named {name!r} of type {kind}; setup.sh goes on without it.")
 item = hits[0]
 value = item.get("notes") if field == "notes" else (item.get("login") or {}).get(field)
 sys.stdout.write(value or "")
@@ -521,7 +522,9 @@ github_token_login() {
         warn "gh refused the token in '$BW_GH_ITEM'; using the browser."
         return 1
     fi
-    gh auth setup-git --hostname github.com
+    # The login worked: a failed setup-git must not start a second, browser login.
+    gh auth setup-git --hostname github.com || warn "gh auth setup-git failed; git over HTTPS will ask for a login."
+    return 0
 }
 
 # gh logs in with the token from Bitwarden, or else in the browser. This script

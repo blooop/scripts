@@ -32,6 +32,8 @@ gcloud you@work.example.com
   saves typing the master password again.
 - `gcloud`: the account for `login_gcloud.sh`, if you ticked it in the menu.
   It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
+  Each run makes its account the active one and writes the application default
+  credentials, so the last `gcloud` line wins. Most people need only one.
 
 A line that does not fit gets a warning with its line number and is skipped.
 

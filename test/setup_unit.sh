@@ -203,14 +203,14 @@ login() { printf '{"name":"%s","type":%s,"notes":"%s","login":{"username":"%s","
 D="rclone gdrive oauth"
 BW_JSON="[]"
 check "bw: zero matches" "|1" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
-out=$(bw_field "$D" 1 username 2>&1); check "bw: zero matches says so" "Bitwarden: no item named 'rclone gdrive oauth' of type 1; asking instead." "$out"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: zero matches says so" "Bitwarden: no item named 'rclone gdrive oauth' of type 1; setup.sh goes on without it." "$out"
 BW_JSON="[$(login "$D" 1 "" id1 sec1)]"
 check "bw: one exact, username" "id1" "$(bw_field "$D" 1 username)"
 check "bw: one exact, password" "sec1" "$(bw_field "$D" 1 password)"
 BW_JSON="[$(login "old $D" 1 "" x x), $(login other 2 "see $D" x x), $(login "$D" 1 "" id2 sec2)]"
 check "bw: exact among loose matches" "id2" "$(bw_field "$D" 1 username)"
 BW_JSON="[$(login "$D" 1 "" a a), $(login "$D" 1 "" b b)]"
-out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; asking instead." "$? $out"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; setup.sh goes on without it." "$? $out"
 BW_JSON="[$(login "$D" 2 "" id3 sec3)]"
 bw_field "$D" 1 username >/dev/null 2>&1
 check "bw: right name, wrong type" 1 "$?"
@@ -579,6 +579,7 @@ mkstub gh "case \"\$1 \$2\" in
     'auth status') exit 1 ;;
     'auth login') case \" \$* \" in *' --with-token '*) cat >'$T/gh-stdin'; exit \${GH_LOGIN_RC:-0} ;; esac ;;
     'api meta') echo 'ssh-ed25519 AAAAstub' ;;
+    'auth setup-git') exit \${GH_SETUPGIT_RC:-0} ;;
 esac
 exit 0"
 mkstub ssh "echo \"Hi! You've successfully authenticated\""
@@ -698,6 +699,47 @@ check "login phase: Chrome got the accounts, gcloud the work account" \
 # Unattended: the same vault, and no stub runs at all.
 vrun eval "UNATTENDED=1 MODE=full RUN_ITEMS=(login_gcloud.sh gdrive) STAGE=([login_gcloud.sh]=login [gdrive]=login); login_phase"
 check "unattended login phase: no bw, Chrome, gh or gcloud call" "" "$(cat "$T/vlog")"
+
+# Apps mode with only gcloud ticked still unlocks Bitwarden for the gcloud account.
+vault "$ACCOUNTS" ""
+vrun eval "SETUP_DIR='$REPO' MODE=apps RUN_ITEMS=(login_gcloud.sh) STAGE=([login_gcloud.sh]=login); login_phase"
+check "apps login phase, gcloud only: the note gives the account" "gcloud auth login --update-adc work@example.com" \
+    "$(grep '^gcloud' "$T/vlog")"
+
+# A token item with an empty password: a warning, then the browser login.
+python3 -c 'import json; print(json.dumps([{"name": "github token", "type": 1, "login": {"username": "", "password": ""}}]))' >"$T/vault.json"
+vrun github_login
+check "gh: an empty token warns and uses the browser" "1|0|1" \
+    "$(grep -c 'has no password; using the browser' "$T/vout")|$(grep -c -- '--with-token' "$T/vlog")|$(grep -c -- '--web' "$T/vlog")"
+
+# The token login worked but setup-git failed: a warning, and no browser login.
+vault "" "$TOKEN"
+# shellcheck disable=SC2016 # eval expands it in vrun
+GH_SETUPGIT_RC=1 vrun eval 'github_login; echo rc=$?'
+check "gh: a failed setup-git after a token login starts no browser login" "rc=0|0|1" \
+    "$(grep '^rc=' "$T/vout")|$(grep -c -- '--web' "$T/vlog")|$(grep -c 'setup-git failed' "$T/vout")"
+
+# Bitwarden fails to unlock: the step fails, the other logins run as before.
+vault "$ACCOUNTS" "$TOKEN"
+vrun eval "BW_SESSION= MODE=full RUN_ITEMS=(); login_phase; echo \"steps=\${STEPS[*]}\""
+waitlog '^google-chrome' 1
+check "login phase, Bitwarden locked: plain Chrome sign-in and browser gh login" \
+    "steps=fail optional bitwarden ok optional chrome-signin ok core github-login|google-chrome --new-window https://accounts.google.com/|1" \
+    "$(grep '^steps=' "$T/vout")|$(grep '^google-chrome' "$T/vlog")|$(grep -c -- '--web' "$T/vlog")"
+
+# gcloud_login: a failed first account still runs the second, and the step fails.
+# shellcheck disable=SC2016 # the stub expands it
+mkstub gcloud '[ "$4" = bad@example.com ] && exit 1; exit 0'
+vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(bad@example.com work@example.com); gcloud_login; echo rc=\$?"
+check "gcloud: a failed account does not stop the next, and the step fails" "2|rc=1" \
+    "$(grep -c '^gcloud' "$T/vlog")|$(grep '^rc=' "$T/vout")"
+mkstub gcloud
+
+# The policy cannot be written: the Chrome step still passes, with a warning.
+vrun eval "CHROME_POLICY_DIR=/proc/no-such-dir install_chrome; echo rc=\$?"
+check "chrome policy: a write failure warns, the Chrome step passes" "rc=0|1" \
+    "$(grep '^rc=' "$T/vout")|$(grep -c 'could not write the Chrome policy' "$T/vout")"
+sleep 0.3 # the background Chrome stubs finish before the temp dir goes
 
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))

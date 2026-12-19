@@ -10,7 +10,8 @@
 #
 # ACCOUNT (an email) and any other arguments go to `gcloud auth login`, so
 # the browser login is for that account. setup.sh passes the gcloud accounts
-# from its Bitwarden note here, one run per account.
+# from its Bitwarden note here, one run per account; the last run sets the
+# active account and the application default credentials.
 
 set -euo pipefail
 
