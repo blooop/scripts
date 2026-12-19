@@ -251,6 +251,10 @@ choose_items() {
     local item args picked list on="" off=""
     local -A cur=()
     TICK=()
+    # A later run starts from the saved answers; say where they are.
+    if [[ -n ${CH[on]+x}${CH[off]+x} ]]; then
+        echo "Saved choices: $CHOICES_FILE. To change the items, run: setup.sh apps"
+    fi
     if attended; then
         for item in "${ITEMS[@]}"; do cur[$item]=$(item_default "$item"); done
         while :; do

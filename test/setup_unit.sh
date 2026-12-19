@@ -94,6 +94,12 @@ save_choices
 load_choices
 check "round trip" "b.sh gdrive|a.sh|shared|home lab" "${CH[on]}|${CH[off]}|${CH[profile]}|${CH[zerotier]}"
 
+# --- a run with saved choices says so, and names the way to change them
+check "saved choices: one line names the file and 'setup.sh apps'" \
+    "Saved choices: $CHOICES_FILE. To change the items, run: setup.sh apps" \
+    "$(UNATTENDED=1; choose_items | grep 'Saved choices')"
+check "no saved choices: no line" 0 "$(UNATTENDED=1; CH=(); choose_items | grep -c 'Saved choices')"
+
 # --- attended menu reads the whiptail answer; apps mode keeps only new ticks
 SETUP_UNATTENDED=0 UNATTENDED=0
 before=${CH[on]}
