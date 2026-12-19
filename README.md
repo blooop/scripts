@@ -4,6 +4,33 @@ Install and setup scripts for a fresh Xubuntu 26.04 machine. `setup.sh` is the
 entry point. Its header lists the modes and the environment variables.
 `autoinstall/README.md` covers the installer, and `test/README.md` the VM test.
 
+## Quick start
+
+New laptop, from the Xubuntu 26.04 installer:
+
+1. Boot the Xubuntu 26.04 USB stick and double-click **Install Xubuntu** on the
+   live desktop.
+2. Click **Next** until the installer asks "How would you like to install
+   Xubuntu?". Connect to the Wi-Fi on the way: the next step downloads a file.
+3. Choose **Automated with autoinstall file**, type this URL with the
+   `https://`, and click **Import**:
+
+   ```
+   https://blooop.github.io/scripts/ai
+   ```
+
+4. Answer the pages that remain: Wi-Fi, disk, encryption, and your account
+   (name, computer name, user name, password).
+5. At the first login, a terminal opens and runs `setup.sh`.
+
+An installed machine with no setup yet: open a terminal and run
+
+```
+wget -qO- https://blooop.github.io/scripts/setup | bash
+```
+
+`autoinstall/README.md` has each installer screen in detail.
+
 ## Bitwarden items that setup.sh reads
 
 `setup.sh` unlocks the Bitwarden CLI before any other login, then reads the items
