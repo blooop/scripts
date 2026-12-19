@@ -10,7 +10,8 @@
 # Menu items: every script in this directory with `# setup: <description>` in its
 # first 10 lines. `# setup-default: on` ticks it by default. `# setup-stage: login`
 # marks a script that needs the user and a browser; it runs in the login phase.
-# The menu also has one built-in item, "gdrive" (Google Drive mount with rclone).
+# The menu also has one built-in item, "gdrive": Google Drive mounts with rclone,
+# one per Google account, at ~/gdrive-<label>. The login stage asks which ones.
 #
 # Environment:
 #   SETUP_UNATTENDED=1    take the saved or default answers, ask nothing, and skip
@@ -58,6 +59,9 @@ PROFILES=(personal shared)
 export PATH="$HOME/.pixi/bin:$PATH"
 
 declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=() GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=() DOCKER_REGISTRIES=()
+# GDRIVES: the "<label> <email>" drives in the accounts note. GDRIVE_PICK: the
+# labels to log in to and mount in this run.
+declare -a GDRIVES=() GDRIVE_PICK=()
 declare -A DESC=() DEF=() STAGE=() TICK=() CH=()
 PROFILE="" SUDO_PID="" GITHUB_OK=0 CHOSEN=0 DOTFILES_KEPT=0
 
@@ -195,9 +199,21 @@ save_choices() {
     done >"$CHOICES_FILE"
 }
 
-# An item's last step: gdrive ends with its mount, every other item with its own name.
+# An item's last step: every other item ends with its own name. gdrive is ok
+# when the drive choice is ok and each drive in it mounted; no drive is ok too.
+# finish runs it in the EXIT trap, where a bare `return` gives the status from
+# before the trap, so each return here names its status.
 item_ok() {
-    if [[ $1 == gdrive ]]; then has_step "ok optional gdrive-mount"; else has_step "ok optional $1"; fi
+    local label
+    if [[ $1 != gdrive ]]; then
+        has_step "ok optional $1" && return 0
+        return 1
+    fi
+    has_step "ok optional gdrive-drives" || return 1
+    for label in "${GDRIVE_PICK[@]}"; do
+        has_step "ok optional gdrive-mount-$label" || return 1
+    done
+    return 0
 }
 
 item_failed() {
@@ -586,30 +602,38 @@ sys.stdout.write(value or "")
 # setup accounts: one Bitwarden secure note, one "<kind> <email>" per line.
 # kind google: a Google account to sign in to in Chrome. kind gcloud: an
 # account for login_gcloud.sh. kind docker-registry: a registry host that
-# Docker gets its credentials for from gcloud. Blank lines and lines that start
-# with # are skipped. A bad line gets a warning with its line number only.
+# Docker gets its credentials for from gcloud. kind gdrive takes two words,
+# "gdrive <label> <email>": a Drive to mount at ~/gdrive-<label>. Blank lines
+# and lines that start with # are skipped. A bad line, or a second gdrive line
+# with the same label, gets a warning with its line number only.
+EMAIL_RE='^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'
+GDRIVE_LABEL_RE='^[a-z0-9][a-z0-9-]{0,30}$'
 accounts_parse_note() {
-    local line kind email rest n=0
+    local line kind a b rest n=0 labels=" "
     while IFS= read -r line || [[ -n $line ]]; do
         n=$((n + 1))
         line=${line%$'\r'}
-        kind="" email="" rest=""
-        read -r kind email rest <<<"$line"
+        kind="" a="" b="" rest=""
+        read -r kind a b rest <<<"$line"
         [[ -z $kind || $kind == \#* ]] && continue
-        if [[ $kind =~ ^(google|gcloud)$ && $email =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ && -z $rest ]] ||
-            [[ $kind == docker-registry && $email =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ && -z $rest ]]; then
-            printf '%s %s\n' "$kind" "$email"
+        if [[ $kind =~ ^(google|gcloud)$ && $a =~ $EMAIL_RE && -z $b ]] ||
+            [[ $kind == docker-registry && $a =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ && -z $b ]]; then
+            printf '%s %s\n' "$kind" "$a"
+        elif [[ $kind == gdrive && $a =~ $GDRIVE_LABEL_RE && $b =~ $EMAIL_RE && -z $rest ]] && ! in_list "$a" "$labels"; then
+            labels+="$a "
+            printf '%s %s %s\n' "$kind" "$a" "$b"
         else
-            warn "Bitwarden note '$BW_ACCOUNTS_ITEM', line $n is not '<google|gcloud> <email>' or 'docker-registry <host>'; skipped."
+            warn "Bitwarden note '$BW_ACCOUNTS_ITEM', line $n is not '<google|gcloud> <email>', 'docker-registry <host>' or 'gdrive <new label> <email>'; skipped."
         fi
     done
     return 0
 }
 
-# Fill GOOGLE_ACCOUNTS and GCLOUD_ACCOUNTS from the note. No note: both stay empty.
+# Fill GOOGLE_ACCOUNTS, GCLOUD_ACCOUNTS, DOCKER_REGISTRIES and GDRIVES from the
+# note. No note: all stay empty.
 load_accounts() {
     local note kind email
-    GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=() DOCKER_REGISTRIES=()
+    GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=() DOCKER_REGISTRIES=() GDRIVES=()
     [[ -n ${BW_SESSION:-} ]] || return 0
     note=$(bw_field "$BW_ACCOUNTS_ITEM" 2 notes) || return 0
     while read -r kind email; do
@@ -617,6 +641,7 @@ load_accounts() {
             google) GOOGLE_ACCOUNTS+=("$email") ;;
             gcloud) GCLOUD_ACCOUNTS+=("$email") ;;
             docker-registry) DOCKER_REGISTRIES+=("$email") ;;
+            gdrive) GDRIVES+=("$email") ;; # "<label> <email>"
         esac
     done < <(accounts_parse_note <<<"$note")
 }
@@ -692,36 +717,124 @@ github_login() {
     github_ssh_ok && GITHUB_OK=1
 }
 
-# Google Drive: rclone with the user's own OAuth client (rclone's shared client
-# is rate-limited). The client comes from rclone.conf, then GDRIVE_CLIENT_ID and
-# GDRIVE_CLIENT_SECRET, then Bitwarden, then a prompt. The secret never goes on
-# a command line.
+# Google Drive: one rclone remote "gdrive-<label>" per Google account, all
+# with the user's own OAuth client (rclone's shared client is rate-limited).
+# The client comes from GDRIVE_CLIENT_ID and GDRIVE_CLIENT_SECRET, then
+# Bitwarden, then a prompt, once per run. The secret never goes on a command line.
+GD_ID="" GD_SECRET=""
+gdrive_client() {
+    [[ -n $GD_ID && -n $GD_SECRET ]] && return 0
+    GD_ID=${GDRIVE_CLIENT_ID:-} GD_SECRET=${GDRIVE_CLIENT_SECRET:-}
+    if [[ -z $GD_ID && -n ${BW_SESSION:-} ]] && GD_ID=$(bw_field "$BW_DRIVE_ITEM" 1 username); then
+        echo "Reading the OAuth client from Bitwarden item '$BW_DRIVE_ITEM'."
+        GD_SECRET=$(bw_field "$BW_DRIVE_ITEM" 1 password) || GD_SECRET=""
+    fi
+    [[ -n $GD_ID ]] || read -rp "Google OAuth client ID: " GD_ID <"$TTY"
+    [[ -n $GD_SECRET ]] || { read -rsp "Google OAuth client secret (hidden): " GD_SECRET <"$TTY" && echo; }
+    [[ -n $GD_ID && -n $GD_SECRET ]]
+}
+
+# gdrive_login <label> [email]: make the remote gdrive-<label> work. A remote
+# that lists its root is left as it is. A remote with no client secret, or any
+# remote when GDRIVE_CLIENT_ID is set, gets a new section first.
 gdrive_login() {
-    local conf id=${GDRIVE_CLIENT_ID:-} secret=${GDRIVE_CLIENT_SECRET:-}
-    command -v fusermount3 >/dev/null ||
-        { warn "fusermount3 is missing, so the mount cannot work: sudo apt install fuse3"; return 1; }
-    if rclone lsd gdrive: --max-depth 1 >/dev/null 2>&1; then
-        echo "rclone remote gdrive: works. No sign-in needed."
+    local label=$1 email=${2:-} remote=gdrive-$1 conf
+    if rclone lsd "$remote:" --max-depth 1 >/dev/null 2>&1; then
+        echo "rclone remote $remote: works. No sign-in needed."
         return 0
     fi
-    if [[ -n $id ]] || ! rclone config show gdrive 2>/dev/null | grep -q '^client_secret = .'; then
-        if [[ -z $id && -n ${BW_SESSION:-} ]] && id=$(bw_field "$BW_DRIVE_ITEM" 1 username); then
-            echo "Reading the OAuth client from Bitwarden item '$BW_DRIVE_ITEM'."
-            secret=$(bw_field "$BW_DRIVE_ITEM" 1 password) || secret=""
-        fi
-        [[ -n $id ]] || read -rp "Google OAuth client ID: " id <"$TTY"
-        [[ -n $secret ]] || { read -rsp "Google OAuth client secret (hidden): " secret <"$TTY" && echo; }
-        [[ -n $id && -n $secret ]] || return 1
-        rclone config delete gdrive >/dev/null 2>&1
+    if [[ -n ${GDRIVE_CLIENT_ID:-} ]] || ! rclone config show "$remote" 2>/dev/null | grep -q '^client_secret = .'; then
+        gdrive_client || return 1
+        rclone config delete "$remote" >/dev/null 2>&1
         conf=$(rclone config file | tail -n 1)
         mkdir -p "$(dirname "$conf")"
-        printf '\n[gdrive]\ntype = drive\nscope = drive\nclient_id = %s\nclient_secret = %s\n' \
-            "$id" "$secret" >>"$conf"
+        printf '\n[%s]\ntype = drive\nscope = drive\nclient_id = %s\nclient_secret = %s\n' \
+            "$remote" "$GD_ID" "$GD_SECRET" >>"$conf"
         chmod 600 "$conf"
     fi
-    echo "Sign in to Google in the browser. If Google says the app is not verified,"
-    echo "click Advanced, then Go to the app."
-    ontty rclone config reconnect gdrive: --auto-confirm
+    if [[ -n $email ]]; then
+        echo "Sign in as $email in the browser, for the drive '$label'."
+    else
+        echo "Sign in in the browser with the Google account for the drive '$label'."
+    fi
+    echo "If Google says the app is not verified, click Advanced, then Go to the app."
+    ontty rclone config reconnect "$remote:" --auto-confirm
+}
+
+# The saved Drive answer (choices key "gdrive"): the ticked labels. No key or
+# an empty value means "not asked yet", so every drive is ticked. ZT_NONE means
+# the user ticked none; it cannot be a label, as GDRIVE_LABEL_RE allows no parentheses.
+#
+# gdrive_choose: fill GDRIVE_PICK from the drives in the accounts note and a
+# checklist. With no gdrive line in the note, ask for one label.
+gdrive_choose() {
+    local line label args=() picked saved=${CH[gdrive]:-} def=personal
+    GDRIVE_PICK=()
+    command -v fusermount3 >/dev/null ||
+        { warn "fusermount3 is missing, so the mount cannot work: sudo apt install fuse3"; return 1; }
+    if ((${#GDRIVES[@]})); then
+        for line in "${GDRIVES[@]}"; do
+            label=${line%% *}
+            if [[ -z $saved ]] || in_list "$label" "$saved"; then
+                args+=("$label" "${line#* }" on)
+            else
+                args+=("$label" "${line#* }" off)
+            fi
+        done
+        picked=$(whiptail --title "Google Drive" --separate-output --checklist \
+            "Drives to mount at ~/gdrive-<label> (Space ticks, Enter confirms):" 16 70 8 "${args[@]}" 2>&1 >"$TTY") || return 1
+        for line in "${GDRIVES[@]}"; do
+            label=${line%% *}
+            in_list "$label" "${picked//$'\n'/ }" && GDRIVE_PICK+=("$label")
+        done
+        CH[gdrive]=${GDRIVE_PICK[*]:-$ZT_NONE}
+    else
+        [[ ${saved%% *} =~ $GDRIVE_LABEL_RE ]] && def=${saved%% *}
+        label=$(whiptail --title "Google Drive" --inputbox \
+            "No 'gdrive <label> <email>' line in Bitwarden note '$BW_ACCOUNTS_ITEM'."$'\n\n'"Label for the drive (mounts at ~/gdrive-<label>):" \
+            12 70 "$def" 2>&1 >"$TTY") || return 1
+        [[ $label =~ $GDRIVE_LABEL_RE ]] || { warn "not a drive label (a-z, 0-9 and -, up to 31)"; return 1; }
+        GDRIVE_PICK=("$label")
+        CH[gdrive]=$label
+    fi
+    ((${#GDRIVE_PICK[@]})) || echo "No Google Drive ticked; nothing to mount."
+}
+
+# gdrive_email <label>: the email of the drive in the note, or nothing.
+gdrive_email() {
+    local line
+    for line in "${GDRIVES[@]}"; do
+        [[ ${line%% *} == "$1" ]] && { printf '%s\n' "${line#* }"; return 0; }
+    done
+}
+
+# One step to choose, then one login step per drive: a drive that fails (for
+# example a Workspace admin blocks the app) does not stop the others.
+gdrive_logins() {
+    local label
+    run_step optional gdrive-drives gdrive_choose || return 0
+    for label in "${GDRIVE_PICK[@]}"; do
+        run_step optional "gdrive-login-$label" gdrive_login "$label" "$(gdrive_email "$label")"
+    done
+    return 0
+}
+
+# gdrive_mounts: start the mount of each drive that logged in, at every login.
+gdrive_mounts() {
+    local label
+    if ! has_step "ok optional gdrive-drives"; then
+        step skip optional "gdrive-mount (no Drive login)"
+        return 0
+    fi
+    systemctl --user daemon-reload || true
+    for label in "${GDRIVE_PICK[@]}"; do
+        if has_step "ok optional gdrive-login-$label"; then
+            run_step optional "gdrive-mount-$label" gdrive_mount "$label"
+        else
+            step skip optional "gdrive-mount-$label (no Drive login)"
+        fi
+    done
+    return 0
 }
 
 # ZeroTier networks: one Bitwarden secure note, one "<label> <16-hex-id>" per line.
@@ -846,7 +959,7 @@ login_phase() {
     else
         github_ssh_ok && GITHUB_OK=1
     fi
-    planned gdrive && run_step optional gdrive-login gdrive_login
+    planned gdrive && gdrive_logins
     planned install_zerotier.sh && run_step optional install_zerotier.sh zt_join
     for item in "${RUN_ITEMS[@]}"; do
         login_script "$item" || continue
@@ -953,8 +1066,9 @@ dotfiles() {
         CHEZMOI_PROFILE="$PROFILE" bash "$CHEZMOI_SRC/install.sh")
 }
 
+# gdrive_mount <label>: the dotfiles ship the template unit rclone-gdrive@.service.
 gdrive_mount() {
-    systemctl --user daemon-reload && systemctl --user enable --now rclone-gdrive.service
+    systemctl --user enable --now "rclone-gdrive@$1.service"
 }
 
 # run_script <name> [args...]: run a menu script from a scratch directory.
@@ -1040,19 +1154,13 @@ main() {
     fi
     planned "$BW_EXT_ITEM" && run_step optional "$BW_EXT_ITEM" run_script "$BW_EXT_ITEM"
     login_phase
-    save_choices # the ZeroTier answer
+    save_choices # the ZeroTier and Drive answers
 
     if [[ $MODE == full ]]; then
         run_step core dotfiles dotfiles
         ((GITHUB_OK)) || step skip optional "dotfiles-externals (no GitHub login)"
     fi
-    if planned gdrive; then
-        if has_step "ok optional gdrive-login"; then
-            run_step optional gdrive-mount gdrive_mount
-        else
-            step skip optional "gdrive-mount (no Drive login)"
-        fi
-    fi
+    planned gdrive && gdrive_mounts
     app_phase
     [[ $MODE == full ]] && switch_remotes
     return 0

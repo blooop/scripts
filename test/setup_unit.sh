@@ -151,8 +151,8 @@ check "confirm: the ticks after Yes" "b.sh c.sh" "$(printf '%s\n' "${!TICK[@]}" 
 
 # --- apps mode retries what did not install ok: done= holds only the ok items
 (
-    TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CH[done]="a.sh b.sh" CHOSEN=1
-    STEPS=("ok optional c.sh" "fail optional login_x.sh" "ok optional gdrive-login" "fail optional gdrive-mount")
+    TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CH[done]="a.sh b.sh" CHOSEN=1 GDRIVE_PICK=(home)
+    STEPS=("ok optional c.sh" "fail optional login_x.sh" "ok optional gdrive-drives" "ok optional gdrive-login-home" "fail optional gdrive-mount-home")
     trap finish EXIT
 ) >/dev/null 2>&1
 load_choices
@@ -161,7 +161,7 @@ TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1)
 plan_items apps "${CH[done]:-}"
 check "apps: failed items run again" "login_x.sh gdrive" "${RUN_ITEMS[*]}"
 (
-    STEPS=("ok optional login_x.sh" "ok optional gdrive-mount") CHOSEN=1
+    STEPS=("ok optional login_x.sh" "ok optional gdrive-drives" "ok optional gdrive-mount-home") CHOSEN=1 GDRIVE_PICK=(home)
     trap finish EXIT
 ) >/dev/null 2>&1
 load_choices
@@ -174,11 +174,23 @@ load_choices
 check "done: kept when the run stops before the menu" "b.sh c.sh login_x.sh gdrive" "${CH[done]:-}"
 (
     TICK=([b.sh]=1 [c.sh]=1 [login_x.sh]=1 [gdrive]=1) CHOSEN=1
-    STEPS=("fail optional b.sh" "ok optional c.sh" "fail optional gdrive-login" "skip optional gdrive-mount (no Drive login)")
+    STEPS=("fail optional b.sh" "ok optional c.sh" "ok optional gdrive-drives" "fail optional gdrive-login-home" "skip optional gdrive-mount-home (no Drive login)")
+    GDRIVE_PICK=(home)
     trap finish EXIT
 ) >/dev/null 2>&1
 load_choices
 check "done: a full run drops an item that failed again" "c.sh login_x.sh" "${CH[done]:-}"
+gdok() { # gdok <picked labels> <steps...>: print yes when item_ok counts gdrive as ok
+    local -a GDRIVE_PICK=() STEPS=("${@:2}")
+    read -ra GDRIVE_PICK <<<"$1"
+    item_ok gdrive && echo yes || echo no
+}
+check "gdrive ok: the choice and every ticked drive mounted" "yes" \
+    "$(gdok "a b" "ok optional gdrive-drives" "ok optional gdrive-mount-a" "ok optional gdrive-mount-b")"
+check "gdrive not ok: one ticked drive did not mount" "no" \
+    "$(gdok "a b" "ok optional gdrive-drives" "ok optional gdrive-mount-a" "skip optional gdrive-mount-b (no Drive login)")"
+check "gdrive ok: no drive ticked" "yes" "$(gdok "" "ok optional gdrive-drives")"
+check "gdrive not ok: no choice made" "no" "$(gdok "" "skip optional gdrive-mount (no Drive login)")"
 
 # --- unattended login phase: each login item is skipped once, ZeroTier included
 RUN_ITEMS=(login_x.sh install_zerotier.sh gdrive b.sh) STEPS=()
@@ -845,7 +857,7 @@ check "accounts note: kinds, comments, CR, bad lines skipped, no final newline" 
     $'google a+b@example.com\ngcloud work@example.com\ngoogle c@example.com\ndocker-registry eu-docker.pkg.dev' \
     "$(accounts_parse_note <<<"$ACCOUNTS" 2>/dev/null)"
 check "accounts note: a bad line warns with its number, not its text" \
-    "WARNING: Bitwarden note 'setup accounts', line 6 is not '<google|gcloud> <email>' or 'docker-registry <host>'; skipped.|4|0" \
+    "WARNING: Bitwarden note 'setup accounts', line 6 is not '<google|gcloud> <email>', 'docker-registry <host>' or 'gdrive <new label> <email>'; skipped.|4|0" \
     "$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | head -1)|$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | wc -l)|$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | grep -c example.com)"
 
 vault "$ACCOUNTS" ""
@@ -856,6 +868,27 @@ vault "" ""
 # shellcheck disable=SC2016
 vrun eval 'GOOGLE_ACCOUNTS=(stale@example.com); load_accounts; echo "G=${GOOGLE_ACCOUNTS[*]}|C=${GCLOUD_ACCOUNTS[*]}"'
 check "load_accounts: no note, no accounts" "G=|C=" "$(grep '^G=' "$T/vout")"
+
+# --- gdrive lines: "gdrive <label> <email>", one label once
+DRIVES=$'gdrive home you@example.com
+gdrive Work you@work.example.com
+gdrive work you@work.example.com extra
+gdrive work
+google you@example.com home
+gdrive work you@work.example.com
+gdrive home other@example.com
+gdrive -x you@example.com
+gdrive a-very-long-label-of-32-chars-xy you@example.com'
+check "accounts note: gdrive lines with a label and an email" \
+    $'gdrive home you@example.com\ngdrive work you@work.example.com' \
+    "$(accounts_parse_note <<<"$DRIVES" 2>/dev/null)"
+check "accounts note: bad gdrive lines and a second label warn by line number only" "2 3 4 5 7 8 9|0" \
+    "$(accounts_parse_note <<<"$DRIVES" 2>&1 >/dev/null | grep -oE 'line [0-9]+' | cut -d' ' -f2 | xargs)|$(accounts_parse_note <<<"$DRIVES" 2>&1 >/dev/null | grep -c example.com)"
+vault "$DRIVES"$'\ngoogle you@example.com' ""
+# shellcheck disable=SC2016
+vrun eval 'load_accounts; printf "G=%s|D=%s\n" "${GOOGLE_ACCOUNTS[*]}" "$(IFS=,; echo "${GDRIVES[*]}")"'
+check "load_accounts: gdrive lines go to GDRIVES as '<label> <email>'" \
+    "G=you@example.com|D=home you@example.com,work you@work.example.com" "$(grep '^G=' "$T/vout")"
 
 check "google_add_url: email filled in and encoded" \
     "https://accounts.google.com/AddSession?Email=a%2Bb@example.com&continue=https%3A%2F%2Fmyaccount.google.com%2F" \
@@ -1034,6 +1067,92 @@ check "chrome policy: a write failure fails the item" "rc=1" "$(grep '^rc=' "$T/
 rm -rf "$T/policy"
 vrun eval "CHROME_POLICY_DIR='$POL' install_chrome; echo rc=\$?"
 check "chrome step: writes no policy" "rc=0|no" "$(grep '^rc=' "$T/vout")|$([[ -e $T/policy ]] && echo yes || echo no)"
+
+# --- Google Drive: the checklist, one login and one mount per drive
+gd() { # gd <command...>: run it with whiptail, fusermount3 and the steps stubbed; print rc|picked|saved
+    (
+        whiptail() { echo "$*" >"$T/wt_args"; printf '%s' "${WT_OUT:-}" >&2; return "${WT_RC:-0}"; }
+        fusermount3() { :; }
+        "$@" >"$T/gdout" 2>&1
+        echo "$?|${GDRIVE_PICK[*]}|${CH[gdrive]:-}"
+    )
+}
+GDRIVES=("home you@example.com" "work you@work.example.com")
+check "gdrive checklist: not asked yet, every drive ticked" "0|work|work" \
+    "$(CH=(); WT_OUT=$'work\n' gd gdrive_choose)"
+check "gdrive checklist: label, email and tick per drive" "home you@example.com on work you@work.example.com on" \
+    "$(sed 's/.*8 //' "$T/wt_args")"
+check "gdrive checklist: the saved labels are the ticks" "home you@example.com off work you@work.example.com on" \
+    "$(CH=([gdrive]=work); WT_OUT=work gd gdrive_choose >/dev/null; sed 's/.*8 //' "$T/wt_args")"
+check "gdrive checklist: none ticked is ok and saved apart from 'not asked'" "0||(none)" \
+    "$(CH=(); WT_OUT="" gd gdrive_choose)"
+check "gdrive checklist: cancel fails" "1||" "$(CH=(); WT_RC=1 gd gdrive_choose)"
+# shellcheck disable=SC2123 # an empty PATH hides fusermount3
+check "gdrive: no fusermount3, no checklist" "1||" \
+    "$(CH=(); PATH=$T/empty-path; gdrive_choose >/dev/null 2>&1; echo "$?|${GDRIVE_PICK[*]}|${CH[gdrive]:-}")"
+GDRIVES=()
+check "gdrive, no gdrive line: asks for one label, personal by default" "0|personal|personal|11" \
+    "$(CH=(); WT_OUT=personal gd gdrive_choose)|$(grep -c -- "--inputbox No 'gdrive <label> <email>' line in Bitwarden note 'setup accounts'" "$T/wt_args")$(tail -n1 "$T/wt_args" | grep -c ' 70 personal$')"
+check "gdrive, no gdrive line: the saved label is the default" "0|work|work|1" \
+    "$(CH=([gdrive]=work); WT_OUT=work gd gdrive_choose)|$(grep -c ' 70 work$' "$T/wt_args")"
+check "gdrive, no gdrive line: a bad label fails" "1||" "$(CH=(); WT_OUT="My Drive" gd gdrive_choose)"
+
+# One drive that fails its login does not stop the next one; only the drives
+# that logged in mount.
+gdflow() { # gdflow: login_phase's Drive part and main's mount part, stubbed; print the steps and calls
+    (
+        STEPS=() LOG=/dev/null GDRIVES=("home you@example.com" "work you@work.example.com" "lab you@lab.example.com")
+        gdrive_choose() { GDRIVE_PICK=(home work lab); }
+        gdrive_login() { echo "login $*" >>"$T/gdcalls"; [[ $1 != work ]]; }
+        gdrive_mount() { echo "mount $*" >>"$T/gdcalls"; }
+        systemctl() { :; }
+        : >"$T/gdcalls"
+        gdrive_logins >/dev/null 2>&1
+        gdrive_mounts >/dev/null 2>&1
+        echo "$(IFS='|'; echo "${STEPS[*]}")"
+        paste -sd'|' "$T/gdcalls"
+    )
+}
+check "gdrive flow: one step per drive, a failed login skips only its mount" \
+    "ok optional gdrive-drives|ok optional gdrive-login-home|fail optional gdrive-login-work|ok optional gdrive-login-lab|ok optional gdrive-mount-home|skip optional gdrive-mount-work (no Drive login)|ok optional gdrive-mount-lab
+login home you@example.com|login work you@work.example.com|login lab you@lab.example.com|mount home|mount lab" \
+    "$(gdflow)"
+check "gdrive flow: a failed choice skips the mounts" "fail optional gdrive-drives|skip optional gdrive-mount (no Drive login)" \
+    "$(STEPS=() LOG=/dev/null; gdrive_choose() { return 1; }; gdrive_logins >/dev/null 2>&1; gdrive_mounts >/dev/null 2>&1; IFS='|'; echo "${STEPS[*]}")"
+
+# gdrive_login with the stub rclone: the section goes into rclone.conf (mode
+# 600), the secret never on a command line, and the browser asks for the email.
+mkstub rclone "case \"\$1 \$2\" in
+    'lsd '*) exit \${RCLONE_LSD_RC:-1} ;;
+    'config file') echo 'Configuration file is stored at:'; echo '$VH/.config/rclone/rclone.conf' ;;
+    'config show') exit 1 ;;
+esac
+exit 0"
+SECRET=GOCSPX-TESTONLY0000
+gdvault() {
+    SEC=$SECRET python3 -c 'import json, os
+print(json.dumps([{"name": "rclone gdrive oauth", "type": 1, "login": {"username": "id.apps.example.com", "password": os.environ["SEC"]}}]))' >"$T/vault.json"
+}
+gdvault
+rm -rf "$VH/.config/rclone"
+vrun eval 'gdrive_login home you@example.com; echo rc=$?; gdrive_login work you@work.example.com; echo rc=$?'
+check "gdrive login: both drives ok" "rc=0|rc=0" "$(grep '^rc=' "$T/vout" | paste -sd'|')"
+check "gdrive login: one section per drive, from one OAuth client" \
+    "[gdrive-home]|type = drive|scope = drive|client_id = id.apps.example.com|client_secret = $SECRET|[gdrive-work]|type = drive|scope = drive|client_id = id.apps.example.com|client_secret = $SECRET" \
+    "$(grep . "$VH/.config/rclone/rclone.conf" | paste -sd'|')"
+check "gdrive login: rclone.conf is mode 600" 600 "$(stat -c %a "$VH/.config/rclone/rclone.conf")"
+check "gdrive login: the secret is on no command line and in no output" 0 "$(cat "$T/vlog" "$T/vout" | grep -c "$SECRET")"
+check "gdrive login: Bitwarden read for the first drive only (ID, then secret)" 2 "$(grep -c '^bw list' "$T/vlog")"
+check "gdrive login: says which account to sign in as" "1|1" \
+    "$(grep -c 'Sign in as you@example.com' "$T/vout")|$(grep -c 'Sign in as you@work.example.com' "$T/vout")"
+check "gdrive login: reconnects each remote" "rclone config reconnect gdrive-home: --auto-confirm|rclone config reconnect gdrive-work: --auto-confirm" \
+    "$(grep 'reconnect' "$T/vlog" | paste -sd'|')"
+rm -rf "$VH/.config/rclone"
+# shellcheck disable=SC2016
+vrun eval 'export RCLONE_LSD_RC=0; gdrive_login home you@example.com; echo rc=$?'
+check "gdrive login: a working remote needs no sign-in" "rc=0|0|no conf" \
+    "$(grep '^rc=' "$T/vout")|$(grep -c reconnect "$T/vlog")|$([[ -e $VH/.config/rclone/rclone.conf ]] && echo conf || echo no conf)"
+
 sleep 0.3 # the background Chrome stubs finish before the temp dir goes
 
 # --- the first-login hooks: xfce4-terminal --hold keeps the window open, so
