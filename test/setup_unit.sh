@@ -752,6 +752,29 @@ rm -rf "$T/vpolicy"
 vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
 check "chrome sign-in, no extension: no extension prompt" 0 "$(grep -c 'Bitwarden icon' "$T/vout")"
 
+# Accounts that were signed in on an earlier run are skipped; SETUP_SIGNIN_AGAIN=1 forces them.
+printf '\n\n\n\n\n\n' >"$T/enters"
+SIGNED=$VH/.local/state/setup/google-signed-in
+rm -f "$SIGNED"
+vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com b@example.com); chrome_signin"
+waitlog '^google-chrome' 2
+check "chrome sign-in: the signed-in accounts are recorded, emails only" $'a@example.com\nb@example.com' "$(cat "$SIGNED")"
+vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) GOOGLE_ACCOUNTS=(a@example.com b@example.com c@example.com); chrome_signin"
+waitlog '^google-chrome' 1
+check "chrome sign-in, second run: only the new account opens" "google-chrome --new-window $(google_add_url c@example.com)" \
+    "$(grep '^google-chrome.*AddSession' "$T/vlog")"
+check "chrome sign-in, second run: one line names the skipped accounts and the override" 1 \
+    "$(grep -c "^Already signed in: a@example.com b@example.com (SETUP_SIGNIN_AGAIN=1 signs in again)." "$T/vout")"
+vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) GOOGLE_ACCOUNTS=(a@example.com c@example.com); chrome_signin"
+sleep 0.2
+check "chrome sign-in, all done: no window, no extension prompt" "0|0" \
+    "$(grep -c '^google-chrome' "$T/vlog")|$(grep -c 'Bitwarden icon' "$T/vout")"
+SETUP_SIGNIN_AGAIN=1 vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com c@example.com); chrome_signin"
+waitlog '^google-chrome' 2
+check "chrome sign-in, SETUP_SIGNIN_AGAIN=1: every account again, no duplicate lines" "2|3" \
+    "$(grep -c '^google-chrome' "$T/vlog")|$(wc -l <"$SIGNED")"
+rm -f "$SIGNED"
+
 vault "" "$TOKEN"
 vrun github_login
 check "gh: token from the vault, on stdin only" "$TOKEN|0|0" \

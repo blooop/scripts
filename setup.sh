@@ -23,6 +23,8 @@
 #                         An existing clone of another repo moves aside to
 #                         <dir>.replaced-<time>; a clone with local work stays, with a warning.
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
+#   SETUP_SIGNIN_AGAIN=1  sign in to every Google account again, also the ones
+#                         in ~/.local/state/setup/google-signed-in
 #
 # Bitwarden: the login phase unlocks the Bitwarden CLI first, so that the vault
 # can feed the other logins. Every item is optional; with no item, setup.sh asks
@@ -444,20 +446,36 @@ bw_extension_prompt() {
 }
 
 # With google lines in the Bitwarden note, sign in to each account in turn, in
-# one Chrome profile. With none, one sign-in as before.
+# one Chrome profile. With none, one sign-in as before. An account that the
+# user confirmed goes in $STATE_DIR/google-signed-in (the email only), and a
+# later run skips it. SETUP_SIGNIN_AGAIN=1 signs in to every account again.
 chrome_signin() {
-    local email
-    bw_extension_prompt
+    local email file=$STATE_DIR/google-signed-in todo=() skipped=()
     if ((${#GOOGLE_ACCOUNTS[@]})); then
         for email in "${GOOGLE_ACCOUNTS[@]}"; do
+            if [[ ${SETUP_SIGNIN_AGAIN:-0} != 1 ]] && grep -qxF -- "$email" "$file" 2>/dev/null; then
+                skipped+=("$email")
+            else
+                todo+=("$email")
+            fi
+        done
+        ((${#skipped[@]})) && echo "Already signed in: ${skipped[*]} (SETUP_SIGNIN_AGAIN=1 signs in again)."
+        ((${#todo[@]})) && bw_extension_prompt
+        for email in "${todo[@]}"; do
             echo "Sign in to $email (with the Bitwarden passkey if the extension is installed, otherwise with the password)."
             chrome_open "$(google_add_url "$email")"
-            read -rp "Press Enter when you are signed in to $email. " _ <"$TTY"
+            if read -rp "Press Enter when you are signed in to $email. " _ <"$TTY" &&
+                ! grep -qxF -- "$email" "$file" 2>/dev/null; then
+                mkdir -p "$STATE_DIR" && printf '%s\n' "$email" >>"$file"
+            fi
         done
-        echo "To turn on Chrome Sync, click the profile icon (top right) and choose an account."
-        echo "For the first account, Google can ask once more to verify that it is you when"
-        echo "Chrome turns on sync. That is expected."
+        if ((${#todo[@]})); then
+            echo "To turn on Chrome Sync, click the profile icon (top right) and choose an account."
+            echo "For the first account, Google can ask once more to verify that it is you when"
+            echo "Chrome turns on sync. That is expected."
+        fi
     else
+        bw_extension_prompt
         chrome_open https://accounts.google.com/
         echo "Sign in to Chrome in the window that opened (profile icon, top right)."
         read -rp "Press Enter when you are signed in. " _ <"$TTY"
