@@ -99,7 +99,10 @@ check "round trip" "b.sh gdrive|a.sh|shared|home lab" "${CH[on]}|${CH[off]}|${CH
 # --- a run with saved choices says so, and names the way to change them
 check "saved choices: one line names the file and 'setup.sh apps'" \
     "Saved choices: $CHOICES_FILE. To change the items, run: setup.sh apps" \
-    "$(UNATTENDED=1; choose_items | grep 'Saved choices')"
+    "$(UNATTENDED=1 MODE=full; choose_items | grep 'Saved choices')"
+check "saved choices, apps mode: names the file, not the command that runs" \
+    "Saved choices: $CHOICES_FILE." \
+    "$(UNATTENDED=1 MODE=apps; choose_items | grep 'Saved choices')"
 check "no saved choices: no line" 0 "$(UNATTENDED=1; CH=(); choose_items | grep -c 'Saved choices')"
 
 # --- attended menu reads the whiptail answer; apps mode keeps only new ticks
