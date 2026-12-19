@@ -20,7 +20,7 @@ fail() { echo "FAIL $*"; failures=$((failures + 1)); }
 
 # --- Menu headers -----------------------------------------------------------
 expected_menu=(
-    install_antigravity.sh install_apt.sh install_claude_desktop.sh install_cursor.sh
+    install_antigravity.sh install_apt.sh install_bitwarden_extension.sh install_claude_desktop.sh install_cursor.sh
     install_discord.sh install_docker.sh install_dropbox.sh install_filemanagers.sh
     install_gemini.sh install_protonvpn.sh install_scrcpy.sh install_signal.sh
     install_slack.sh install_spotify.sh install_steam.sh install_termius.sh
@@ -34,7 +34,7 @@ for f in *.sh; do
     [[ " ${expected_menu[*]} " == *" $f "* ]] || fail "$f: has a '# setup:' line but is not in the expected menu list"
 done
 
-expected_default_on=(install_apt.sh install_docker.sh install_vscode.sh)
+expected_default_on=(install_apt.sh install_bitwarden_extension.sh install_docker.sh install_vscode.sh)
 expected_stage_login=(install_zerotier.sh login_gcloud.sh)
 for f in *.sh; do
     for pair in "setup-default: on:${expected_default_on[*]}" "setup-stage: login:${expected_stage_login[*]}"; do

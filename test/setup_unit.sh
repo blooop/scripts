@@ -343,8 +343,36 @@ runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticke
 check "main apps: no Drive login, no Drive mount" \
     "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
 check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
-RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive)
-check "app phase skips login items and zerotier" "run_script b.sh" "$(calls app_phase)"
+RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive install_bitwarden_extension.sh)
+check "app phase skips login items, zerotier and the Bitwarden extension" "run_script b.sh" "$(calls app_phase)"
+# The Bitwarden extension item runs after the Chrome step and before the logins,
+# once; an unticked item does not run at all.
+printf '#!/bin/bash\n# setup: ext\n# setup-default: on\n' >"$T/repo/install_bitwarden_extension.sh"
+extorder() { # extorder <ticked items...>: run main (full) with stubs; print the order of the calls
+    : >"$T/order"
+    (
+        UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/ext-choices SETUP_SUMMARY_FILE=
+        TICKED=("$@")
+        sudo_keepalive() { :; }
+        choose_profile() { :; }
+        check_hostname() { :; }
+        choose_items() { local i; for i in "${TICKED[@]}"; do TICK[$i]=1; done; }
+        install_prereqs() { :; }
+        install_pixi() { :; }
+        install_chrome() { echo chrome >>"$T/order"; }
+        login_phase() { echo login >>"$T/order"; }
+        run_script() { echo "$1" >>"$T/order"; }
+        dotfiles() { :; }
+        switch_remotes() { :; }
+        notify-send() { :; }
+        main
+    ) >/dev/null 2>&1
+    paste -sd, "$T/order"
+}
+check "main: the Bitwarden extension runs after Chrome, before the logins, once" \
+    "chrome,install_bitwarden_extension.sh,login,a.sh" "$(extorder install_bitwarden_extension.sh a.sh)"
+check "main: an unticked Bitwarden extension item does not run" "chrome,login,a.sh" "$(extorder a.sh)"
+rm -f "$T/repo/install_bitwarden_extension.sh"
 CHEZMOI_SRC=$T/chezmoi GITHUB_OK=1
 check "dotfiles: SSH after a GitHub login" "git clone $DOTFILES_SSH_URL $CHEZMOI_SRC" "$(calls dotfiles)"
 check "dotfiles: a chosen ref clones HTTPS" "git clone --branch x $DOTFILES_URL $CHEZMOI_SRC" "$(DOTFILES_REF=x calls dotfiles)"
@@ -643,8 +671,8 @@ waitlog '^google-chrome' 2
 check "chrome sign-in: one window per account, in order" \
     "google-chrome --new-window $(google_add_url a+b@example.com)|google-chrome --new-window $(google_add_url c@example.com)" \
     "$(grep '^google-chrome' "$T/vlog" | paste -sd'|')"
-check "chrome sign-in: names the account and the passkey" 2 \
-    "$(grep -c "^Sign in to .*@example.com. Use the passkey from the Bitwarden extension (log in to the extension first: 'Log in with device').$" "$T/vout")"
+check "chrome sign-in: names the account, the passkey or the password" 2 \
+    "$(grep -c "^Sign in to .*@example.com (with the Bitwarden passkey if the extension is installed, otherwise with the password).$" "$T/vout")"
 vrun eval 'GOOGLE_ACCOUNTS=(); chrome_signin'
 waitlog '^google-chrome' 1
 check "chrome sign-in: no accounts, one plain sign-in" "google-chrome --new-window https://accounts.google.com/" \
@@ -674,14 +702,14 @@ vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(); gcloud_login"
 check "gcloud: no account in the note, one plain login" "gcloud auth login --update-adc" "$(grep '^gcloud' "$T/vlog")"
 
 POL=$T/policy/managed
-vrun eval "CHROME_POLICY_DIR='$POL' install_chrome"
+vrun eval "CHROME_POLICY_DIR='$POL' bash '$REPO/install_bitwarden_extension.sh'"
 check "chrome policy: Bitwarden extension, normal_installed, Web Store update URL, mode 644" \
     "nngceckbapebfimnlniiiahkandclblb normal_installed https://clients2.google.com/service/update2/crx|644" \
     "$(python3 -c 'import json, sys
 s = json.load(open(sys.argv[1]))["ExtensionSettings"]
 for k, v in s.items(): print(k, v["installation_mode"], v["update_url"])' "$POL/bitwarden.json")|$(stat -c %a "$POL/bitwarden.json")"
-vrun eval "CHROME_POLICY_DIR='$POL' install_chrome"
-check "chrome policy: a second run writes nothing" 0 "$(grep -c '^sudo' "$T/vlog")"
+vrun eval "CHROME_POLICY_DIR='$POL' bash '$REPO/install_bitwarden_extension.sh'; echo rc=\$?"
+check "chrome policy: a second run writes nothing" "0|rc=0" "$(grep -c '^sudo' "$T/vlog")|$(grep '^rc=' "$T/vout")"
 
 # The whole attended login phase: Bitwarden first, then Chrome, GitHub, gcloud.
 vault "$ACCOUNTS" "$TOKEN"
@@ -735,10 +763,12 @@ check "gcloud: a failed account does not stop the next, and the step fails" "2|r
     "$(grep -c '^gcloud' "$T/vlog")|$(grep '^rc=' "$T/vout")"
 mkstub gcloud
 
-# The policy cannot be written: the Chrome step still passes, with a warning.
-vrun eval "CHROME_POLICY_DIR=/proc/no-such-dir install_chrome; echo rc=\$?"
-check "chrome policy: a write failure warns, the Chrome step passes" "rc=0|1" \
-    "$(grep '^rc=' "$T/vout")|$(grep -c 'could not write the Chrome policy' "$T/vout")"
+# The policy cannot be written: the item fails, and the Chrome step does not write it.
+vrun eval "CHROME_POLICY_DIR=/proc/no-such-dir bash '$REPO/install_bitwarden_extension.sh'; echo rc=\$?"
+check "chrome policy: a write failure fails the item" "rc=1" "$(grep '^rc=' "$T/vout")"
+rm -rf "$T/policy"
+vrun eval "CHROME_POLICY_DIR='$POL' install_chrome; echo rc=\$?"
+check "chrome step: writes no policy" "rc=0|no" "$(grep '^rc=' "$T/vout")|$([[ -e $T/policy ]] && echo yes || echo no)"
 sleep 0.3 # the background Chrome stubs finish before the temp dir goes
 
 echo "setup_unit: $PASS passed, $FAIL failed"

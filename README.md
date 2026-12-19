@@ -27,9 +27,9 @@ gcloud you@work.example.com
 
 - `google`: Chrome opens the Google sign-in page with this email filled in, one
   account at a time, and waits for Enter before it opens the next one. All the
-  accounts go into one Chrome profile. Sign in with the passkey that the
-  Bitwarden extension offers. Log in to the extension first; "Log in with device"
-  saves typing the master password again.
+  accounts go into one Chrome profile. With the Bitwarden extension, sign
+  in with the passkey that it offers. Log in to the extension first; "Log in with
+  device" saves typing the master password again. Without it, use the password.
 - `gcloud`: the account for `login_gcloud.sh`, if you ticked it in the menu.
   It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
   Each run makes its account the active one and writes the application default
@@ -37,10 +37,13 @@ gcloud you@work.example.com
 
 A line that does not fit gets a warning with its line number and is skipped.
 
-Chrome installs the Bitwarden extension at its first start, from a managed policy
-that `setup.sh` writes to `/etc/opt/chrome/policies/managed/bitwarden.json`. You
-can turn the extension off in `chrome://extensions`, but Chrome will not remove
-it while the policy file is there. Delete the file to remove it.
+The menu item `install_bitwarden_extension.sh` (ticked by default) makes Chrome
+install the Bitwarden extension at its next start. It writes a managed policy to
+`/etc/opt/chrome/policies/managed/bitwarden.json`, after the Chrome step and
+before the sign-in. Untick it on a machine that does not use the extension; then
+sign in with the password. You can turn the extension off in `chrome://extensions`,
+but Chrome will not remove it while the policy file is there. Unticking the item
+later does not delete the file. Delete the file to remove the extension.
 
 ### `github token` (login)
 

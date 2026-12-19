@@ -46,9 +46,9 @@ BW_DRIVE_ITEM="rclone gdrive oauth"
 BW_ZT_ITEM="zerotier networks"
 BW_ACCOUNTS_ITEM="setup accounts"
 BW_GH_ITEM="github token"
-CHROME_POLICY_DIR=${CHROME_POLICY_DIR:-/etc/opt/chrome/policies/managed}
-# The Bitwarden extension in the Chrome Web Store.
-BW_EXTENSION_ID=nngceckbapebfimnlniiiahkandclblb
+# This menu item runs before the login phase, so that Chrome has the extension
+# when the Google sign-in opens it.
+BW_EXT_ITEM=install_bitwarden_extension.sh
 PROFILES=(personal shared)
 export PATH="$HOME/.pixi/bin:$PATH"
 
@@ -365,24 +365,7 @@ install_chrome() {
             return 1
         fi
     fi
-    chrome_policy || warn "could not write the Chrome policy; install the Bitwarden extension by hand."
     return 0
-}
-
-# chrome_policy: a managed Chrome policy that installs the Bitwarden extension
-# from the Chrome Web Store at the first Chrome start, so the extension is there
-# before Chrome Sync could bring it. "normal_installed" lets the user turn the
-# extension off in chrome://extensions; to remove it, delete the policy file.
-# ("force_installed" would lock it on.) It applies to every Chrome profile.
-chrome_policy() {
-    local file=$CHROME_POLICY_DIR/bitwarden.json json
-    json=$(printf '{\n  "ExtensionSettings": {\n    "%s": {\n      "installation_mode": "normal_installed",\n      "update_url": "https://clients2.google.com/service/update2/crx"\n    }\n  }\n}' \
-        "$BW_EXTENSION_ID")
-    [[ -f $file && $(cat "$file") == "$json" ]] && return 0
-    echo "Writing $file: Chrome installs the Bitwarden extension at its first start."
-    sudo mkdir -p "$CHROME_POLICY_DIR" &&
-        printf '%s\n' "$json" | sudo tee "$file" >/dev/null &&
-        sudo chmod 644 "$file"
 }
 
 # --- logins -------------------------------------------------------------------
@@ -407,7 +390,7 @@ chrome_signin() {
     local email
     if ((${#GOOGLE_ACCOUNTS[@]})); then
         for email in "${GOOGLE_ACCOUNTS[@]}"; do
-            echo "Sign in to $email. Use the passkey from the Bitwarden extension (log in to the extension first: 'Log in with device')."
+            echo "Sign in to $email (with the Bitwarden passkey if the extension is installed, otherwise with the password)."
             chrome_open "$(google_add_url "$email")"
             read -rp "Press Enter when you are signed in to $email. " _ <"$TTY"
         done
@@ -808,7 +791,7 @@ run_script() {
 app_phase() {
     local item
     for item in "${RUN_ITEMS[@]}"; do
-        [[ ${STAGE[$item]} == login || $item == install_zerotier.sh ]] && continue
+        [[ ${STAGE[$item]} == login || $item == install_zerotier.sh || $item == "$BW_EXT_ITEM" ]] && continue
         run_step optional "$item" run_script "$item"
     done
 }
@@ -874,6 +857,7 @@ main() {
         run_step core pixi install_pixi
         run_step optional chrome install_chrome
     fi
+    planned "$BW_EXT_ITEM" && run_step optional "$BW_EXT_ITEM" run_script "$BW_EXT_ITEM"
     login_phase
     save_choices # the ZeroTier answer
 
