@@ -952,6 +952,24 @@ check "gh: a new key opens the keys page and names Configure SSO" \
 
 vrun install_prereqs
 check "prereqs: both apt-get calls wait for the apt lock" 2 "$(grep -c '^apt-get -o DPkg::Lock::Timeout=600 ' "$T/vlog")"
+# The lists lock: apt-get update fails at once while another program holds it.
+# shellcheck disable=SC2016 # the stub expands it
+mkstub apt-get 'case " $* " in *" update "*)
+    n=$(cat "'"$T"'/aptn" 2>/dev/null || echo 0); echo $((n + 1)) >"'"$T"'/aptn"
+    [ "$n" -lt "${APT_LOCKED:-0}" ] && { echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1 (aptd)" >&2; exit 100; }
+    [ -n "${APT_OTHER_FAIL:-}" ] && { echo "E: network down" >&2; exit 100; } ;;
+esac; exit 0'
+mkstub sleep
+rm -f "$T/aptn"
+APT_LOCKED=2 vrun eval 'install_prereqs; echo rc=$?'
+check "prereqs: a held lists lock is waited for, then install runs" "3|1|1|rc=0" \
+    "$(grep -c '^apt-get .* update$' "$T/vlog")|$(grep -c '^apt-get .* install -y git curl python3$' "$T/vlog")|$(grep -c 'holds the apt lock. Waiting' "$T/vout")|$(grep '^rc=' "$T/vout")"
+rm -f "$T/aptn"
+APT_OTHER_FAIL=1 vrun eval 'install_prereqs; echo rc=$?'
+check "prereqs: another update failure is not retried" "1|0|rc=100" \
+    "$(grep -c '^apt-get .* update$' "$T/vlog")|$(grep -c '^apt-get .* install ' "$T/vlog")|$(grep '^rc=' "$T/vout")"
+mkstub apt-get
+rm -f "$SB/sleep"
 
 REPO=$(cd "$HERE/.." && pwd)
 vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(work@example.com other@example.com); gcloud_login"
