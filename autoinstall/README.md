@@ -65,6 +65,11 @@ When setup exits 0, the hook removes itself in two steps:
    prompt. If sudo wants the password again, the hook prints the command to run by
    hand. The system file then matters only for users made later.
 
+`setup.sh` does the same two steps itself at the end of a full run that exits 0
+(`setup.sh` with no mode). So a run that you start by hand also turns the hook off,
+and the hook does not run setup again at the next login. `setup.sh apps` leaves the
+hook as it is.
+
 When setup fails, the terminal stays open with the exit status, and the hook runs
 again at the next login.
 

@@ -31,6 +31,9 @@
 # or uses the browser as before. README.md gives the item names and formats.
 #
 # Files: answers and the items that installed ok in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
+#
+# First-login hook (autoinstall/README.md): a full run that exits 0 turns it off,
+# as the hook itself does, so a run started by hand stops it too.
 
 # $TTY is a terminal, so reading and writing it in one command is fine.
 # shellcheck disable=SC2094
@@ -119,14 +122,35 @@ run_step() {
     fi
 }
 
+# The first-login hook that autoinstall/ writes. SETUP_AUTOSTART_FILE is for tests.
+AUTOSTART_FILE=${SETUP_AUTOSTART_FILE:-/etc/xdg/autostart/setup.desktop}
+
+# hook_off: turn the first-login hook off, in the same two steps as the hook:
+# hide it for this user, then remove the system file if sudo needs no password.
+# A machine with no hook gets nothing.
+hook_off() {
+    local user=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/setup.desktop
+    [[ -f $AUTOSTART_FILE ]] || return 0
+    mkdir -p "${user%/*}" && printf '[Desktop Entry]\nHidden=true\n' >"$user"
+    if sudo -n rm -f "$AUTOSTART_FILE" 2>/dev/null; then
+        echo "The first-login setup window does not open again."
+    else
+        echo "The first-login setup window does not open again for $USER."
+        echo "To remove it for new users too: sudo rm $AUTOSTART_FILE"
+    fi
+}
+
 finish() {
     local rc=$? line status mark text="" failed=0
-    [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
     ((CHOSEN)) && record_done
     for line in "${STEPS[@]}"; do
         [[ $line == "fail core "* ]] && failed=1
     done
     ((failed && rc == 0)) && rc=1
+    # A full run that exits 0 turns the hook off, so it does not run setup
+    # again at the next login. This is the hook's own rule, for a run started by hand.
+    [[ ${MODE:-} == full ]] && ((rc == 0 && CHOSEN)) && hook_off
+    [[ -n $SUDO_PID ]] && kill "$SUDO_PID" 2>/dev/null
     if [[ -n ${SETUP_SUMMARY_FILE:-} ]]; then
         printf '%s\n' "${STEPS[@]}" >"$SETUP_SUMMARY_FILE"
     fi

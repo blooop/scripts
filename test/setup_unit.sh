@@ -34,6 +34,8 @@ printf '#!/bin/bash\n# setup: ZeroTier\n# setup-stage: login\n' >"$T/repo/instal
 printf '#!/bin/bash\n# setup: not me\n' >"$T/repo/setup.sh"
 
 export SETUP_DIR=$T/repo CHOICES_FILE=$T/choices SETUP_TTY=/dev/null SETUP_UNATTENDED=1
+# No check may touch a real first-login hook.
+export SETUP_AUTOSTART_FILE=$T/no-hook/setup.desktop
 # shellcheck source=../setup.sh
 source "$HERE/../setup.sh"
 
@@ -397,6 +399,37 @@ runmain() { # runmain <args...>: run main with every phase stubbed, gdrive ticke
 check "main apps: no Drive login, no Drive mount" \
     "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
 check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
+# A full run that exits 0 turns the first-login hook off, the way the hook does.
+hookcase() { # hookcase <mode or ""> <dotfiles rc> [no-hook]: run main with stubs; print rc|user file|system file
+    local H=$T/hook
+    rm -rf "$H" && mkdir -p "$H/sys" "$H/home"
+    [[ ${3:-} == no-hook ]] || : >"$H/sys/setup.desktop"
+    (
+        HOME=$H/home AUTOSTART_FILE=$H/sys/setup.desktop DRC=$2
+        UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/hook-choices SETUP_SUMMARY_FILE=
+        unset XDG_CONFIG_HOME
+        sudo() { [[ $1 == -n ]] && shift; "$@"; }
+        sudo_keepalive() { :; }
+        choose_profile() { :; }
+        check_hostname() { :; }
+        choose_items() { :; }
+        install_prereqs() { :; }
+        install_pixi() { :; }
+        install_chrome() { :; }
+        login_phase() { :; }
+        dotfiles() { return "$DRC"; }
+        app_phase() { :; }
+        switch_remotes() { :; }
+        notify-send() { :; }
+        main ${1:+"$1"}
+    ) >/dev/null 2>&1
+    echo "rc=$?|$(paste -sd, "$H/home/.config/autostart/setup.desktop" 2>/dev/null)|$([[ -e $H/sys/setup.desktop ]] && echo there || echo gone)"
+}
+check "hook: a full run that exits 0 hides it for the user and removes the system file" \
+    "rc=0|[Desktop Entry],Hidden=true|gone" "$(hookcase "" 0)"
+check "hook: a failed full run leaves it on" "rc=1||there" "$(hookcase "" 1)"
+check "hook: an apps run leaves it on" "rc=0||there" "$(hookcase apps 0)"
+check "hook: no hook on this machine, nothing written" "rc=0||gone" "$(hookcase "" 0 no-hook)"
 RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive install_bitwarden_extension.sh)
 check "app phase skips login items, zerotier and the Bitwarden extension" "run_script b.sh" "$(calls app_phase)"
 # The Bitwarden extension item runs after the Chrome step and before the logins,
