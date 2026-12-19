@@ -458,11 +458,11 @@ google_add_url() {
     printf 'https://accounts.google.com/AddSession?Email=%s&continue=https%%3A%%2F%%2Fmyaccount.google.com%%2F\n' "$e"
 }
 
-# bw_extension_prompt: when the Bitwarden extension is ticked or installed,
-# open Chrome and wait while the user logs in to it. A Google sign-in before
-# that gets Chrome's own "No passkeys available" dialog, not the extension.
+# bw_extension_prompt: when the Bitwarden extension installed on this run or
+# an earlier one, open Chrome and wait while the user logs in to it. A Google
+# sign-in before that gets Chrome's own "No passkeys available" dialog, not the extension.
 bw_extension_prompt() {
-    planned "$BW_EXT_ITEM" || [[ -f ${CHROME_POLICY_DIR:-/etc/opt/chrome/policies/managed}/bitwarden.json ]] ||
+    has_step "ok optional $BW_EXT_ITEM" || [[ -f ${CHROME_POLICY_DIR:-/etc/opt/chrome/policies/managed}/bitwarden.json ]] ||
         return 0
     chrome_open about:blank
     echo "Log in to the Bitwarden extension before you sign in to Google:"

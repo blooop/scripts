@@ -788,12 +788,14 @@ check "chrome sign-in: no accounts, one plain sign-in" "google-chrome --new-wind
     "$(grep '^google-chrome' "$T/vlog")"
 
 # The Bitwarden extension: log in to it before the first Google sign-in.
-vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("ok optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
 waitlog '^google-chrome' 2
 check "chrome sign-in, extension ticked: log in to it first" "Click the Bitwarden icon|Sign in to a@example.com" \
     "$(grep -oE '^ *[0-9.]* *(Click the Bitwarden icon|Sign in to a@example.com)' "$T/vout" | sed 's/^ *[0-9.]* *//' | paste -sd'|')"
 check "chrome sign-in, extension ticked: names 'Log in with device' and the wait for the icon" "1|1" \
     "$(grep -c "Log in with device" "$T/vout")|$(grep -c 'can take a minute to appear' "$T/vout")"
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("fail optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in, extension ticked but its install failed: no extension prompt" 0 "$(grep -c 'Click the Bitwarden icon' "$T/vout")"
 mkdir -p "$T/vpolicy" && : >"$T/vpolicy/bitwarden.json"
 vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
 check "chrome sign-in, extension installed earlier: log in to it first" 1 "$(grep -c 'Click the Bitwarden icon' "$T/vout")"
@@ -808,13 +810,13 @@ rm -f "$SIGNED"
 vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com b@example.com); chrome_signin"
 waitlog '^google-chrome' 2
 check "chrome sign-in: the signed-in accounts are recorded, emails only" $'a@example.com\nb@example.com' "$(cat "$SIGNED")"
-vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) GOOGLE_ACCOUNTS=(a@example.com b@example.com c@example.com); chrome_signin"
+vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=('ok optional install_bitwarden_extension.sh') GOOGLE_ACCOUNTS=(a@example.com b@example.com c@example.com); chrome_signin"
 waitlog '^google-chrome' 1
 check "chrome sign-in, second run: only the new account opens" "google-chrome --new-window $(google_add_url c@example.com)" \
     "$(grep '^google-chrome.*AddSession' "$T/vlog")"
 check "chrome sign-in, second run: one line names the skipped accounts and the override" 1 \
     "$(grep -c "^Already signed in: a@example.com b@example.com (SETUP_SIGNIN_AGAIN=1 signs in again)." "$T/vout")"
-vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) GOOGLE_ACCOUNTS=(a@example.com c@example.com); chrome_signin"
+vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=('ok optional install_bitwarden_extension.sh') GOOGLE_ACCOUNTS=(a@example.com c@example.com); chrome_signin"
 sleep 0.2
 check "chrome sign-in, all done: no window, no extension prompt" "0|0" \
     "$(grep -c '^google-chrome' "$T/vlog")|$(grep -c 'Bitwarden icon' "$T/vout")"
