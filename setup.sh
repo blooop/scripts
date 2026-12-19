@@ -514,6 +514,19 @@ github_token_login() {
     return 0
 }
 
+GH_KEYS_URL=https://github.com/settings/keys
+
+# github_sso_prompt <title>: a new key reaches the repos of an organisation that
+# enforces SAML SSO only after the user authorises it there. GitHub has no API
+# for that step, so open the keys page and wait.
+github_sso_prompt() {
+    echo "New SSH key '$1' is on GitHub. If an organisation uses SAML SSO, authorise the key for it:"
+    echo "  on $GH_KEYS_URL, click 'Configure SSO' next to the key, then 'Authorize' next to each organisation."
+    attended || return 0
+    command -v google-chrome >/dev/null && chrome_open "$GH_KEYS_URL"
+    read -rp "Press Enter when that is done (or now, if no organisation uses SSO). " _ <"$TTY"
+}
+
 # gh logs in with the token from Bitwarden, or else in the browser. This script
 # makes the key, so that its title is <hostname>-<date>, and uploads it.
 github_login() {
@@ -529,9 +542,11 @@ github_login() {
     if ! github_ssh_ok; then
         # A token without the admin:public_key scope cannot add the key; the
         # refresh then makes a browser login that has the scope.
-        gh ssh-key add "$key.pub" --title "$title" ||
+        if gh ssh-key add "$key.pub" --title "$title" ||
             { ontty gh auth refresh --hostname github.com --scopes admin:public_key &&
-                gh ssh-key add "$key.pub" --title "$title"; }
+                gh ssh-key add "$key.pub" --title "$title"; }; then
+            github_sso_prompt "$title"
+        fi
     fi
     github_ssh_ok && GITHUB_OK=1
 }

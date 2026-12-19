@@ -696,6 +696,15 @@ vrun github_login
 check "gh: no token item, browser login only" "0|gh auth login --hostname github.com --git-protocol ssh --web --skip-ssh-key --scopes admin:public_key" \
     "$(grep -c -- '--with-token' "$T/vlog")|$(grep '^gh auth login' "$T/vlog")"
 
+check "gh: a key that already works gets no SSO prompt" 0 "$(grep -c 'Configure SSO' "$T/vout")"
+vault "" "$TOKEN"
+# shellcheck disable=SC2016 # expands inside vrun, on purpose
+vrun eval 'n=0; github_ssh_ok() { n=$((n + 1)); ((n > 1)); }; github_login'
+waitlog '^google-chrome' 1
+check "gh: a new key opens the keys page and names Configure SSO" \
+    "1|google-chrome --new-window https://github.com/settings/keys|1" \
+    "$(grep -c '^gh ssh-key add' "$T/vlog")|$(grep '^google-chrome' "$T/vlog")|$(grep -c "click 'Configure SSO' next to the key" "$T/vout")"
+
 REPO=$(cd "$HERE/.." && pwd)
 vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(work@example.com other@example.com); gcloud_login"
 check "gcloud: one login per account from the note" \
