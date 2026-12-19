@@ -40,6 +40,8 @@ the browser, the same as with no vault.
 `setup.sh` looks up each item by its exact name and type. If the vault has no
 item with that name and type, or more than one, it says so and does not use any
 of them. An item called `old setup accounts` does not count as `setup accounts`.
+If `bw` cannot list the items, because the vault is locked or the network is
+down, `setup.sh` says that, and not that the item is missing.
 
 ### `setup accounts` (secure note)
 

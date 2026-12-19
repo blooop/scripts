@@ -43,8 +43,10 @@ source "$HERE/../setup.sh"
 WT_CALLS=0
 whiptail() { WT_CALLS=$((WT_CALLS + 1)); printf '%s' "${WT_OUT:-}" >&2; }
 # bw prints $BW_JSON for `bw list items`; BW_NOTE builds a one-note vault.
+# BW_FAIL makes `bw list` fail, as with a locked vault or no network.
 bw() {
     [[ $1 == list ]] || return 1
+    if [[ -n ${BW_FAIL:-} ]]; then echo "Vault is locked." >&2; return 1; fi
     if [[ -n ${BW_JSON:-} ]]; then printf '%s' "$BW_JSON"; return; fi
     NOTE=${BW_NOTE:-} python3 -c 'import json, os
 n = os.environ["NOTE"]
@@ -239,6 +241,16 @@ BW_NOTE=$'home 123\nlab' WT_OUT=abcdefabcdefabcd
 zt_choose
 check "zt note with no valid line: says so, not 'no note'" "1|0|abcdefabcdefabcd" \
     "$(grep -c "Bitwarden note 'zerotier networks' has no valid line.*'<label> <16-hex-id>', for example 'home 0123456789abcdef'" "$T/wt_args")|$(grep -c 'No Bitwarden note' "$T/wt_args")|${ZT_IDS[*]}"
+BW_FAIL=1 WT_OUT=abcdefabcdefabcd
+zt_choose 2>/dev/null
+check "zt failed bw list: says the vault could not be read, not 'no note'" "1|0|abcdefabcdefabcd" \
+    "$(grep -c "Could not read the Bitwarden vault (locked, or a network error).*'<label> <16-hex-id>'" "$T/wt_args")|$(grep -c 'No Bitwarden note' "$T/wt_args")|${ZT_IDS[*]}"
+unset BW_FAIL
+BW_JSON='[{"name": "zerotier networks", "type": 2, "notes": "home 0123456789abcdef"}, {"name": "zerotier networks", "type": 2, "notes": "lab 1111111111111111"}]'
+zt_choose 2>/dev/null
+check "zt two notes: says there is more than one, not 'no note'" "1|0|abcdefabcdefabcd" \
+    "$(grep -c "2 Bitwarden notes named 'zerotier networks'; keep one.*'<label> <16-hex-id>'" "$T/wt_args")|$(grep -c 'No Bitwarden note' "$T/wt_args")|${ZT_IDS[*]}"
+unset BW_JSON
 BW_NOTE=""
 WT_OUT=nothex
 zt_choose 2>/dev/null
@@ -256,7 +268,19 @@ check "bw: one exact, password" "sec1" "$(bw_field "$D" 1 password)"
 BW_JSON="[$(login "old $D" 1 "" x x), $(login other 2 "see $D" x x), $(login "$D" 1 "" id2 sec2)]"
 check "bw: exact among loose matches" "id2" "$(bw_field "$D" 1 username)"
 BW_JSON="[$(login "$D" 1 "" a a), $(login "$D" 1 "" b b)]"
-out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "1 Bitwarden: 2 item named 'rclone gdrive oauth' of type 1; setup.sh goes on without it." "$? $out"
+out=$(bw_field "$D" 1 username 2>&1); check "bw: two exact fail" "2 Bitwarden: 2 items named 'rclone gdrive oauth' of type 1; setup.sh goes on without them." "$? $out"
+out=$(BW_FAIL=1 bw_field "$D" 1 username 2>&1); check "bw: a failed bw list is not 'no item'" \
+    "3 Bitwarden: could not list the items (vault locked, or a network error); setup.sh goes on without 'rclone gdrive oauth'." "$? $out"
+BW_JSON="You are not logged in."
+check "bw: output that is not JSON is a failed list" "|3" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
+BW_JSON='{}'
+check "bw: JSON that is not a list is a failed list" "|3" "$(bw_field "$D" 1 username 2>/dev/null; echo "|$?")"
+check "bw: a failed list keeps the callers' fallback" "0|G=|1" "$(
+    BW_FAIL=1 BW_SESSION=stub
+    GOOGLE_ACCOUNTS=(stale@example.com)
+    load_accounts 2>/dev/null; echo -n "$?|G=${GOOGLE_ACCOUNTS[*]}|"
+    github_token_login >/dev/null 2>&1; echo "$?"
+)"
 BW_JSON="[$(login "$D" 2 "" id3 sec3)]"
 bw_field "$D" 1 username >/dev/null 2>&1
 check "bw: right name, wrong type" 1 "$?"
@@ -303,13 +327,53 @@ check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T
 check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
 
-# --- docker without sudo needs a new login for the docker group
+# --- docker without sudo needs a new login for the docker group, unless this
+# session has the group already. id prints $ID_GROUPS for `id -nG`.
+id() { [[ $* == -nG ]] && echo "${ID_GROUPS:-}"; }
+ID_GROUPS="user adm sudo"
 check "summary: a docker install ends with the log-out line" "Log out and in again to use docker without sudo." "$(
     (STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | tail -n1
 )"
 check "summary: no docker install, no log-out line" 0 "$(
     (STEPS=("ok optional b.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
 )"
+check "summary: the session has the docker group, no log-out line" 0 "$(
+    (ID_GROUPS="user adm docker sudo" STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
+)"
+check "summary: a group that only contains 'docker' does not count" 1 "$(
+    (ID_GROUPS="user dockerusers" STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
+)"
+# A Ctrl+C while the summary prints does not cut it short. The id stub sends it
+# after the step lines, before the docker line. The INT handler comes back after
+# the summary: notify-send logs it.
+check "summary: Ctrl+C while it prints is ignored, the handler comes back after it" \
+    "0|Log out and in again to use docker without sudo.|trap -- 'on_interrupt' SIGINT" "$(
+    (
+        P=$BASHPID STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=
+        id() { kill -INT "$P"; echo user; }
+        notify-send() { trap -p INT >"$T/int-trap"; }
+        trap finish EXIT
+        trap_interrupt
+    ) >"$T/sum-out" 2>&1
+    echo "$?|$(tail -n1 "$T/sum-out")|$(cat "$T/int-trap")"
+)"
+# The same from on_interrupt: it resets INT to the default before exit, so a
+# second Ctrl+C would kill the summary without the ignore in finish.
+check "summary: a second Ctrl+C after on_interrupt does not cut it short" \
+    "130|1|Log out and in again to use docker without sudo." "$(
+    (
+        P=$BASHPID STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=
+        id() { kill -INT "$P"; echo user; }
+        trap finish EXIT
+        trap_interrupt
+        CUR_STEP="optional slow"
+        kill -INT "$P"
+        sleep 1
+    ) >"$T/sum-out" 2>&1
+    echo "$?|$(grep -c 'FAILED: slow (interrupted)' "$T/sum-out")|$(tail -n1 "$T/sum-out")"
+)"
+unset -f id
+unset ID_GROUPS
 
 # --- Ctrl+C stops the whole run, not only the step that runs
 (
