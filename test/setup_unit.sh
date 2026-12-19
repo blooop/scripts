@@ -818,6 +818,10 @@ check "chrome sign-in, extension ticked: log in to it first" "Click the Bitwarde
     "$(grep -oE '^ *[0-9.]* *(Click the Bitwarden icon|Sign in to a@example.com)' "$T/vout" | sed 's/^ *[0-9.]* *//' | paste -sd'|')"
 check "chrome sign-in, extension ticked: names 'Log in with device' and the wait for the icon" "1|1" \
     "$(grep -c "Log in with device" "$T/vout")|$(grep -c 'can take a minute to appear' "$T/vout")"
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("ok optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(); chrome_signin'
+waitlog '^google-chrome' 2
+check "chrome sign-in, extension ticked, no accounts: log in to it first" "Click the Bitwarden icon|Sign in to Chrome in the window" \
+    "$(grep -oE '^ *[0-9.]* *(Click the Bitwarden icon|Sign in to Chrome in the window)' "$T/vout" | sed 's/^ *[0-9.]* *//' | paste -sd'|')"
 vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=("fail optional install_bitwarden_extension.sh") GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
 check "chrome sign-in, extension ticked but its install failed: no extension prompt" 0 "$(grep -c 'Click the Bitwarden icon' "$T/vout")"
 mkdir -p "$T/vpolicy" && : >"$T/vpolicy/bitwarden.json"
