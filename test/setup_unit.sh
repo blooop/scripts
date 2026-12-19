@@ -357,6 +357,21 @@ check "summary: Ctrl+C while it prints is ignored, the handler comes back after 
     ) >"$T/sum-out" 2>&1
     echo "$?|$(tail -n1 "$T/sum-out")|$(cat "$T/int-trap")"
 )"
+# The same from on_interrupt: it resets INT to the default before exit, so a
+# second Ctrl+C would kill the summary without the ignore in finish.
+check "summary: a second Ctrl+C after on_interrupt does not cut it short" \
+    "130|1|Log out and in again to use docker without sudo." "$(
+    (
+        P=$BASHPID STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=
+        id() { kill -INT "$P"; echo user; }
+        trap finish EXIT
+        trap_interrupt
+        CUR_STEP="optional slow"
+        kill -INT "$P"
+        sleep 1
+    ) >"$T/sum-out" 2>&1
+    echo "$?|$(grep -c 'FAILED: slow (interrupted)' "$T/sum-out")|$(tail -n1 "$T/sum-out")"
+)"
 unset -f id
 unset ID_GROUPS
 
