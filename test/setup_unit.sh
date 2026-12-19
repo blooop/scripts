@@ -690,7 +690,8 @@ vrun() { # vrun <command...>: run it with only the stubs; output in $T/vout, cal
         export HOME=$VH XDG_CONFIG_HOME=$VH/.config XDG_STATE_HOME=$VH/.local/state
         export XDG_CACHE_HOME=$VH/.cache XDG_DATA_HOME=$VH/.local/share PATH=$SB:$TL BW_SESSION=sess
         unset -f bw gh rclone notify-send
-        UNATTENDED=0 STEPS=() LOG=/dev/null GITHUB_OK=0
+        UNATTENDED=0 STEPS=() LOG=/dev/null GITHUB_OK=0 RUN_ITEMS=()
+        STATE_DIR=$VH/.local/state/setup CHROME_POLICY_DIR=$T/vpolicy
         "$@"
     ) >"$T/vout" 2>&1
 }
@@ -734,6 +735,20 @@ vrun eval 'GOOGLE_ACCOUNTS=(); chrome_signin'
 waitlog '^google-chrome' 1
 check "chrome sign-in: no accounts, one plain sign-in" "google-chrome --new-window https://accounts.google.com/" \
     "$(grep '^google-chrome' "$T/vlog")"
+
+# The Bitwarden extension: log in to it before the first Google sign-in.
+vrun eval 'RUN_ITEMS=(install_bitwarden_extension.sh) GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+waitlog '^google-chrome' 2
+check "chrome sign-in, extension ticked: log in to it first" "Click the Bitwarden icon|Sign in to a@example.com" \
+    "$(grep -oE '^ *[0-9.]* *(Click the Bitwarden icon|Sign in to a@example.com)' "$T/vout" | sed 's/^ *[0-9.]* *//' | paste -sd'|')"
+check "chrome sign-in, extension ticked: names 'Log in with device' and the wait for the icon" "1|1" \
+    "$(grep -c "Log in with device" "$T/vout")|$(grep -c 'can take a minute to appear' "$T/vout")"
+mkdir -p "$T/vpolicy" && : >"$T/vpolicy/bitwarden.json"
+vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in, extension installed earlier: log in to it first" 1 "$(grep -c 'Click the Bitwarden icon' "$T/vout")"
+rm -rf "$T/vpolicy"
+vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in, no extension: no extension prompt" 0 "$(grep -c 'Bitwarden icon' "$T/vout")"
 
 vault "" "$TOKEN"
 vrun github_login

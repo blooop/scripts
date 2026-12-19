@@ -428,10 +428,26 @@ google_add_url() {
     printf 'https://accounts.google.com/AddSession?Email=%s&continue=https%%3A%%2F%%2Fmyaccount.google.com%%2F\n' "$e"
 }
 
+# bw_extension_prompt: when the Bitwarden extension is ticked or installed,
+# open Chrome and wait while the user logs in to it. A Google sign-in before
+# that gets Chrome's own "No passkeys available" dialog, not the extension.
+bw_extension_prompt() {
+    planned "$BW_EXT_ITEM" || [[ -f ${CHROME_POLICY_DIR:-/etc/opt/chrome/policies/managed}/bitwarden.json ]] ||
+        return 0
+    chrome_open about:blank
+    echo "Log in to the Bitwarden extension before you sign in to Google:"
+    echo "  1. Click the Bitwarden icon in the Chrome toolbar (or in the puzzle-piece menu)."
+    echo "     The icon can take a minute to appear after the first Chrome start."
+    echo "  2. Log in. 'Log in with device' saves typing the master password."
+    read -rp "Press Enter when the extension is logged in. " _ <"$TTY"
+    echo
+}
+
 # With google lines in the Bitwarden note, sign in to each account in turn, in
 # one Chrome profile. With none, one sign-in as before.
 chrome_signin() {
     local email
+    bw_extension_prompt
     if ((${#GOOGLE_ACCOUNTS[@]})); then
         for email in "${GOOGLE_ACCOUNTS[@]}"; do
             echo "Sign in to $email (with the Bitwarden passkey if the extension is installed, otherwise with the password)."
