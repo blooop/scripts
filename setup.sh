@@ -75,13 +75,37 @@ step() {
     printf '[%s] %s %s\n' "$1" "$2" "${*:3}"
 }
 
+# The step that runs now, as "<kind> <name>", for on_interrupt.
+CUR_STEP=""
+
+# Ctrl+C stops the whole run: it marks the step that runs as interrupted, and
+# the EXIT trap prints the summary. Without this, bash goes on with the next step.
+on_interrupt() {
+    trap - INT
+    [[ -n $CUR_STEP ]] && step fail "${CUR_STEP%% *}" "${CUR_STEP#* } (interrupted)"
+    CUR_STEP=""
+    warn "Ctrl+C: the run stops here."
+    exit 130
+}
+
+trap_interrupt() { trap on_interrupt INT; }
+
 # run_step <core|optional> <name> <command...>: run it, record ok or fail.
-# A core step that fails ends the run.
+# A core step that fails ends the run. A step that exits 130 (Ctrl+C in a
+# child that catches it) ends the run too.
 run_step() {
-    local kind=$1 name=$2
+    local kind=$1 name=$2 rc=0
     shift 2
     say "$name"
-    if "$@"; then
+    CUR_STEP="$kind $name"
+    "$@" || rc=$?
+    CUR_STEP=""
+    if ((rc == 130)); then
+        step fail "$kind" "$name (interrupted)"
+        warn "Ctrl+C: the run stops here."
+        exit 130
+    fi
+    if ((rc == 0)); then
         step ok "$kind" "$name"
     else
         step fail "$kind" "$name"
@@ -886,8 +910,10 @@ main() {
     set -uo pipefail
     mkdir -p "$STATE_DIR"
     LOG=$STATE_DIR/$(date +%F).log
-    exec > >(tee -a "$LOG") 2>&1
+    # tee ignores Ctrl+C, so that it is still there to log the summary.
+    exec > >(trap '' INT; exec tee -a "$LOG") 2>&1
     trap finish EXIT
+    trap_interrupt
     echo "setup.sh $MODE started $(date -Is) (unattended=$UNATTENDED)"
 
     run_step core sudo sudo_keepalive

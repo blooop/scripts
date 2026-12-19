@@ -284,6 +284,27 @@ check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T
 check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
 
+# --- Ctrl+C stops the whole run, not only the step that runs
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null
+    trap finish EXIT
+    trap_interrupt
+    run_step optional fine true
+    # shellcheck disable=SC2016 # eval expands it in the subshell
+    run_step optional slow eval 'kill -INT $BASHPID; sleep 0.2'
+    run_step optional never true
+) >"$T/int-out" 2>&1
+check "Ctrl+C: the run exits 130" 130 "$?"
+check "Ctrl+C: no step after it runs; it is marked" $'ok optional fine\nfail optional slow (interrupted)' "$(cat "$T/summary")"
+check "Ctrl+C: the summary marks the step" 1 "$(grep -c 'FAILED: slow (interrupted)' "$T/int-out")"
+(
+    STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null
+    trap finish EXIT
+    run_step optional child bash -c 'exit 130'
+    run_step optional never true
+) >/dev/null 2>&1
+check "a step that exits 130 (Ctrl+C in the child) stops the run" $'130|fail optional child (interrupted)' "$?|$(cat "$T/summary")"
+
 # --- switch_remotes: an HTTPS GitHub origin keeps its owner and repo over SSH
 export GIT_CONFIG_GLOBAL=$T/gitconfig GIT_CONFIG_NOSYSTEM=1
 mkrepo() { git init -q "$1" && git -C "$1" remote add origin "$2"; }
