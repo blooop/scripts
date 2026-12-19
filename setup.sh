@@ -544,18 +544,31 @@ bw_unlock() {
 # item whose name is exactly <name> and whose type is <type> (1 login, 2 secure
 # note). `bw get item` also matches loose text in other items, so it is not used.
 # The value goes to stdout only, never to a command line.
+# Exit status: 1 no such item, 2 more than one, 3 `bw list` failed (vault locked,
+# or a network error) or gave no JSON list.
 bw_field() {
-    bw list items --search "$1" 2>/dev/null | BW_NAME=$1 BW_TYPE=$2 BW_FIELD=$3 python3 -c '
+    local items
+    if ! items=$(bw list items --search "$1" 2>/dev/null); then
+        echo "Bitwarden: could not list the items (vault locked, or a network error); setup.sh goes on without '$1'." >&2
+        return 3
+    fi
+    printf '%s' "$items" | BW_NAME=$1 BW_TYPE=$2 BW_FIELD=$3 python3 -c '
 import json, os, sys
 name, kind, field = os.environ["BW_NAME"], int(os.environ["BW_TYPE"]), os.environ["BW_FIELD"]
 try:
     items = json.load(sys.stdin)
 except ValueError:
-    items = []
+    items = None
+if not isinstance(items, list):
+    print(f"Bitwarden: could not list the items (vault locked, or a network error); setup.sh goes on without {name!r}.", file=sys.stderr)
+    sys.exit(3)
 hits = [i for i in items if i.get("name") == name and i.get("type") == kind]
-if len(hits) != 1:
-    what = "no" if not hits else str(len(hits))
-    sys.exit(f"Bitwarden: {what} item named {name!r} of type {kind}; setup.sh goes on without it.")
+if not hits:
+    print(f"Bitwarden: no item named {name!r} of type {kind}; setup.sh goes on without it.", file=sys.stderr)
+    sys.exit(1)
+if len(hits) > 1:
+    print(f"Bitwarden: {len(hits)} items named {name!r} of type {kind}; setup.sh goes on without them.", file=sys.stderr)
+    sys.exit(2)
 item = hits[0]
 value = item.get("notes") if field == "notes" else (item.get("login") or {}).get(field)
 sys.stdout.write(value or "")
@@ -721,13 +734,18 @@ ZT_NONE="(none)"
 # Fill ZT_IDS (and ZT_LABELS) from the note and a checklist, or ask for one ID.
 # Ticking no network is a valid answer: it returns 0 with ZT_IDS empty.
 zt_choose() {
-    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-} why
+    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-} why rc=1
     local format="Each line is '<label> <16-hex-id>', for example 'home 0123456789abcdef'."
     ZT_IDS=() ZT_LABELS=()
-    why="No Bitwarden note '$BW_ZT_ITEM'. $format"
-    if [[ -n ${BW_SESSION:-} ]] && note=$(bw_field "$BW_ZT_ITEM" 2 notes); then
-        why="Bitwarden note '$BW_ZT_ITEM' has no valid line. $format"
+    if [[ -n ${BW_SESSION:-} ]]; then
+        note=$(bw_field "$BW_ZT_ITEM" 2 notes) && rc=0 || rc=$?
     fi
+    case $rc in
+    0) why="Bitwarden note '$BW_ZT_ITEM' has no valid line. $format" ;;
+    2) why="2 Bitwarden notes named '$BW_ZT_ITEM'; keep one. $format" ;;
+    3) why="Could not read the Bitwarden vault (locked, or a network error). Note '$BW_ZT_ITEM': $format" ;;
+    *) why="No Bitwarden note '$BW_ZT_ITEM'. $format" ;;
+    esac
     mapfile -t nets < <(zt_parse_note <<<"$note")
     if ((${#nets[@]})); then
         for line in "${nets[@]}"; do
