@@ -842,7 +842,8 @@ vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com b@example.com); chrome
 waitlog '^google-chrome' 2
 check "chrome sign-in: the signed-in accounts are recorded, emails only" $'a@example.com\nb@example.com' "$(cat "$SIGNED")"
 vrun eval "TTY='$T/enters' RUN_ITEMS=(install_bitwarden_extension.sh) STEPS=('ok optional install_bitwarden_extension.sh') GOOGLE_ACCOUNTS=(a@example.com b@example.com c@example.com); chrome_signin"
-waitlog '^google-chrome' 1
+# The extension prompt opens about:blank first; wait for the AddSession window too.
+waitlog '^google-chrome' 2
 check "chrome sign-in, second run: only the new account opens" "google-chrome --new-window $(google_add_url c@example.com)" \
     "$(grep '^google-chrome.*AddSession' "$T/vlog")"
 check "chrome sign-in, second run: one line names the skipped accounts and the override" 1 \
