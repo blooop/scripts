@@ -292,6 +292,14 @@ check "core fail stops the run" $'ok optional fine\nfail core broken' "$(cat "$T
 check "finish notifies with the exit status" "Setup finished (exit 1)" "$(tail -n1 "$T/notify")"
 check "lines match the contract" "" "$(grep -vE '^(ok|fail|skip) (core|optional) .+' "$T/summary")"
 
+# --- docker without sudo needs a new login for the docker group
+check "summary: a docker install ends with the log-out line" "Log out and in again to use docker without sudo." "$(
+    (STEPS=("ok optional install_docker.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | tail -n1
+)"
+check "summary: no docker install, no log-out line" 0 "$(
+    (STEPS=("ok optional b.sh") LOG=/dev/null SETUP_SUMMARY_FILE=; trap finish EXIT) 2>/dev/null | grep -c 'Log out'
+)"
+
 # --- Ctrl+C stops the whole run, not only the step that runs
 (
     STEPS=() SETUP_SUMMARY_FILE=$T/summary LOG=/dev/null

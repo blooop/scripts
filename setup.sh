@@ -161,6 +161,10 @@ finish() {
         printf '  %s %s\n' "$mark" "${line#* * }"
         [[ $status == fail ]] && text+="failed: ${line#* * }"$'\n'
     done
+    # The docker group counts only from the next login.
+    if has_step "ok optional install_docker.sh"; then
+        printf '\nLog out and in again to use docker without sudo.\n'
+    fi
     if command -v notify-send >/dev/null 2>&1; then
         notify-send "Setup finished (exit $rc)" "${text:-All steps ok or skipped.}" 2>/dev/null || true
     fi
