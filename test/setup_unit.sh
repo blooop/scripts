@@ -610,10 +610,13 @@ mkstub gh "case \"\$1 \$2\" in
     'auth setup-git') exit \${GH_SETUPGIT_RC:-0} ;;
 esac
 exit 0"
-mkstub ssh "echo \"Hi! You've successfully authenticated\""
+# Like the real ssh -T to GitHub: the greeting, then exit 1 (no shell access).
+mkstub ssh "echo \"Hi! You've successfully authenticated, but GitHub does not provide shell access.\"; exit 1"
 mkstub ssh-keygen "[ \"\$1\" = -F ] && exit 1
 prev=; for a; do [ \"\$prev\" = -f ] && touch \"\$a\" \"\$a.pub\"; prev=\$a; done; exit 0"
 mkstub sudo 'exec "$@"'
+check "github_ssh_ok passes on the greeting under pipefail, though ssh exits 1" "rc=0" \
+    "$(set -o pipefail; PATH=$SB:$TL; github_ssh_ok >/dev/null 2>&1; echo "rc=$?")"
 for s in google-chrome xdg-settings gcloud pixi apt-get notify-send rclone; do mkstub "$s"; done
 TOKEN=ghp_TESTONLY0000000000000000000000000000
 vault() { # vault <accounts note> <github token>: write the stub vault; "" leaves an item out
