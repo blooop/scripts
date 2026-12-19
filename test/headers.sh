@@ -314,6 +314,13 @@ else
     fail "gcloud: extra arguments: got '$out'"
 fi
 
+if out=$(HOME="$home" PATH="$nobin" ./login_gcloud.sh you@example.com 2>&1) &&
+    [ "$out" = "gcloud auth login --update-adc you@example.com" ]; then
+    pass "gcloud: an account argument goes to auth login"
+else
+    fail "gcloud: account argument: got '$out'"
+fi
+
 echo
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed"

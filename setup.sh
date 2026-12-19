@@ -24,6 +24,10 @@
 #                         <dir>.replaced-<time>; a clone with local work stays, with a warning.
 #   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET   Google OAuth client for the Drive login
 #
+# Bitwarden: the login phase unlocks the Bitwarden CLI first, so that the vault
+# can feed the other logins. Every item is optional; with no item, setup.sh asks
+# or uses the browser as before. README.md gives the item names and formats.
+#
 # Files: answers and the items that installed ok in ~/.config/setup/choices, log in ~/.local/state/setup/<date>.log.
 
 # $TTY is a terminal, so reading and writing it in one command is fine.
@@ -40,10 +44,15 @@ DOTFILES_SSH_URL=git@github.com:blooop/dotfiles.git
 CHEZMOI_SRC=$HOME/.local/share/chezmoi
 BW_DRIVE_ITEM="rclone gdrive oauth"
 BW_ZT_ITEM="zerotier networks"
+BW_ACCOUNTS_ITEM="setup accounts"
+BW_GH_ITEM="github token"
+CHROME_POLICY_DIR=${CHROME_POLICY_DIR:-/etc/opt/chrome/policies/managed}
+# The Bitwarden extension in the Chrome Web Store.
+BW_EXTENSION_ID=nngceckbapebfimnlniiiahkandclblb
 PROFILES=(personal shared)
 export PATH="$HOME/.pixi/bin:$PATH"
 
-declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=()
+declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=() GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=()
 declare -A DESC=() DEF=() STAGE=() TICK=() CH=()
 PROFILE="" SUDO_PID="" GITHUB_OK=0 CHOSEN=0 DOTFILES_KEPT=0
 
@@ -344,25 +353,69 @@ install_pixi() {
 }
 
 install_chrome() {
-    command -v google-chrome >/dev/null && return 0
-    local tmp rc=0
-    tmp=$(mktemp -d)
-    (cd "$tmp" && bash "$SETUP_DIR/install_chrome.sh") || rc=$?
-    rm -rf "$tmp"
-    # An install_chrome.sh that uses `dpkg -i` leaves dependencies out; apt fixes that here.
-    sudo apt-get install -f -y
-    command -v google-chrome >/dev/null && return 0
-    ((rc)) && return "$rc"
-    return 1
+    if ! command -v google-chrome >/dev/null; then
+        local tmp rc=0
+        tmp=$(mktemp -d)
+        (cd "$tmp" && bash "$SETUP_DIR/install_chrome.sh") || rc=$?
+        rm -rf "$tmp"
+        # An install_chrome.sh that uses `dpkg -i` leaves dependencies out; apt fixes that here.
+        sudo apt-get install -f -y
+        if ! command -v google-chrome >/dev/null; then
+            ((rc)) && return "$rc"
+            return 1
+        fi
+    fi
+    chrome_policy
+}
+
+# chrome_policy: a managed Chrome policy that installs the Bitwarden extension
+# from the Chrome Web Store at the first Chrome start, so the extension is there
+# before Chrome Sync could bring it. "normal_installed" lets the user turn the
+# extension off in chrome://extensions; to remove it, delete the policy file.
+# ("force_installed" would lock it on.) It applies to every Chrome profile.
+chrome_policy() {
+    local file=$CHROME_POLICY_DIR/bitwarden.json json
+    json=$(printf '{\n  "ExtensionSettings": {\n    "%s": {\n      "installation_mode": "normal_installed",\n      "update_url": "https://clients2.google.com/service/update2/crx"\n    }\n  }\n}' \
+        "$BW_EXTENSION_ID")
+    [[ -f $file && $(cat "$file") == "$json" ]] && return 0
+    echo "Writing $file: Chrome installs the Bitwarden extension at its first start."
+    sudo mkdir -p "$CHROME_POLICY_DIR" &&
+        printf '%s\n' "$json" | sudo tee "$file" >/dev/null &&
+        sudo chmod 644 "$file"
 }
 
 # --- logins -------------------------------------------------------------------
 
-chrome_signin() {
-    google-chrome --new-window https://accounts.google.com/ >/dev/null 2>&1 &
+chrome_open() {
+    google-chrome --new-window "$1" >/dev/null 2>&1 &
     disown
-    echo "Sign in to Chrome in the window that opened (profile icon, top right)."
-    read -rp "Press Enter when you are signed in. " _ <"$TTY"
+}
+
+# google_add_url <email>: the Google page that adds one more account to the
+# browser, with the email filled in. With no Google session yet, Google sends
+# it on to the normal sign-in page, and the email stays filled in.
+google_add_url() {
+    local e=$1
+    e=${e//%/%25} e=${e//+/%2B} e=${e//&/%26} e=${e//#/%23}
+    printf 'https://accounts.google.com/AddSession?Email=%s&continue=https%%3A%%2F%%2Fmyaccount.google.com%%2F\n' "$e"
+}
+
+# With google lines in the Bitwarden note, sign in to each account in turn, in
+# one Chrome profile. With none, one sign-in as before.
+chrome_signin() {
+    local email
+    if ((${#GOOGLE_ACCOUNTS[@]})); then
+        for email in "${GOOGLE_ACCOUNTS[@]}"; do
+            echo "Sign in to $email. Use the passkey from the Bitwarden extension (log in to the extension first: 'Log in with device')."
+            chrome_open "$(google_add_url "$email")"
+            read -rp "Press Enter when you are signed in to $email. " _ <"$TTY"
+        done
+        echo "To turn on Chrome Sync, click the profile icon (top right) and choose an account."
+    else
+        chrome_open https://accounts.google.com/
+        echo "Sign in to Chrome in the window that opened (profile icon, top right)."
+        read -rp "Press Enter when you are signed in. " _ <"$TTY"
+    fi
     # The logins below open a browser: send them to the signed-in Chrome.
     xdg-settings set default-web-browser google-chrome.desktop 2>/dev/null || true
     export BROWSER=google-chrome
@@ -408,6 +461,41 @@ sys.stdout.write(value or "")
 '
 }
 
+# setup accounts: one Bitwarden secure note, one "<kind> <email>" per line.
+# kind google: a Google account to sign in to in Chrome. kind gcloud: an
+# account for login_gcloud.sh. Blank lines and lines that start with # are
+# skipped. A bad line gets a warning with its line number only.
+accounts_parse_note() {
+    local line kind email rest n=0
+    while IFS= read -r line || [[ -n $line ]]; do
+        n=$((n + 1))
+        line=${line%$'\r'}
+        kind="" email="" rest=""
+        read -r kind email rest <<<"$line"
+        [[ -z $kind || $kind == \#* ]] && continue
+        if [[ $kind =~ ^(google|gcloud)$ && $email =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ && -z $rest ]]; then
+            printf '%s %s\n' "$kind" "$email"
+        else
+            warn "Bitwarden note '$BW_ACCOUNTS_ITEM', line $n is not '<google|gcloud> <email>'; skipped."
+        fi
+    done
+    return 0
+}
+
+# Fill GOOGLE_ACCOUNTS and GCLOUD_ACCOUNTS from the note. No note: both stay empty.
+load_accounts() {
+    local note kind email
+    GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=()
+    [[ -n ${BW_SESSION:-} ]] || return 0
+    note=$(bw_field "$BW_ACCOUNTS_ITEM" 2 notes) || return 0
+    while read -r kind email; do
+        case $kind in
+            google) GOOGLE_ACCOUNTS+=("$email") ;;
+            gcloud) GCLOUD_ACCOUNTS+=("$email") ;;
+        esac
+    done < <(accounts_parse_note <<<"$note")
+}
+
 github_ssh_ok() {
     ssh -o BatchMode=yes -T git@github.com 2>&1 | grep -q 'successfully authenticated'
 }
@@ -419,19 +507,38 @@ github_known_hosts() {
     gh api meta --jq '.ssh_keys[]' | sed 's/^/github.com /' >>"$HOME/.ssh/known_hosts"
 }
 
-# gh makes the login in the browser; this script makes the key, so that its
-# title is <hostname>-<date>, and uploads it.
+# github_token_login: log in to gh with the token in the Bitwarden login item
+# "github token" (its password). The token goes to gh on stdin only. It fails
+# when there is no item or gh refuses the token; github_login then uses the
+# browser.
+github_token_login() {
+    local token
+    [[ -n ${BW_SESSION:-} ]] || return 1
+    token=$(bw_field "$BW_GH_ITEM" 1 password) || return 1
+    [[ -n $token ]] || { warn "Bitwarden item '$BW_GH_ITEM' has no password; using the browser."; return 1; }
+    echo "Logging in to GitHub with the token from Bitwarden item '$BW_GH_ITEM'."
+    if ! printf '%s\n' "$token" | gh auth login --hostname github.com --git-protocol ssh --with-token; then
+        warn "gh refused the token in '$BW_GH_ITEM'; using the browser."
+        return 1
+    fi
+    gh auth setup-git --hostname github.com
+}
+
+# gh logs in with the token from Bitwarden, or else in the browser. This script
+# makes the key, so that its title is <hostname>-<date>, and uploads it.
 github_login() {
     local key=$HOME/.ssh/id_ed25519 title
     title="$(hostname)-$(date +%F)"
     mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
     [[ -f $key ]] || ssh-keygen -q -t ed25519 -N "" -C "$title" -f "$key" || return 1
-    if ! gh auth status --hostname github.com >/dev/null 2>&1; then
+    if ! gh auth status --hostname github.com >/dev/null 2>&1 && ! github_token_login; then
         ontty gh auth login --hostname github.com --git-protocol ssh --web \
             --skip-ssh-key --scopes admin:public_key || return 1
     fi
     github_known_hosts || return 1
     if ! github_ssh_ok; then
+        # A token without the admin:public_key scope cannot add the key; the
+        # refresh then makes a browser login that has the scope.
         gh ssh-key add "$key.pub" --title "$title" ||
             { ontty gh auth refresh --hostname github.com --scopes admin:public_key &&
                 gh ssh-key add "$key.pub" --title "$title"; }
@@ -538,6 +645,20 @@ login_script() {
     [[ ${STAGE[$1]} == login && $1 != gdrive && $1 != install_zerotier.sh ]]
 }
 
+# gcloud_login: run login_gcloud.sh once for each gcloud account in the
+# Bitwarden note, or once with no account when the note has none.
+gcloud_login() {
+    local email rc=0
+    if ((!${#GCLOUD_ACCOUNTS[@]})); then
+        run_script login_gcloud.sh
+        return
+    fi
+    for email in "${GCLOUD_ACCOUNTS[@]}"; do
+        run_script login_gcloud.sh "$email" || rc=1
+    done
+    return "$rc"
+}
+
 login_phase() {
     local item
     if ! attended; then
@@ -550,19 +671,25 @@ login_phase() {
         done
         return 0
     fi
+    # Bitwarden first: the vault feeds the logins below.
+    if [[ $MODE == full ]] || planned gdrive || planned install_zerotier.sh || planned login_gcloud.sh; then
+        run_step optional bitwarden bw_unlock && load_accounts
+    fi
     if [[ $MODE == full ]]; then
         command -v google-chrome >/dev/null && run_step optional chrome-signin chrome_signin
         run_step core github-login github_login
     else
         github_ssh_ok && GITHUB_OK=1
     fi
-    if planned gdrive || planned install_zerotier.sh; then
-        run_step optional bitwarden bw_unlock
-    fi
     planned gdrive && run_step optional gdrive-login gdrive_login
     planned install_zerotier.sh && run_step optional install_zerotier.sh zt_join
     for item in "${RUN_ITEMS[@]}"; do
-        login_script "$item" && run_step optional "$item" run_script "$item"
+        login_script "$item" || continue
+        if [[ $item == login_gcloud.sh ]]; then
+            run_step optional "$item" gcloud_login
+        else
+            run_step optional "$item" run_script "$item"
+        fi
     done
     return 0
 }
