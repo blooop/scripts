@@ -731,6 +731,8 @@ check "chrome sign-in: one window per account, in order" \
     "$(grep '^google-chrome' "$T/vlog" | paste -sd'|')"
 check "chrome sign-in: names the account, the passkey or the password" 2 \
     "$(grep -c "^Sign in to .*@example.com (with the Bitwarden passkey if the extension is installed, otherwise with the password).$" "$T/vout")"
+check "chrome sign-in: says that Google can ask once more for the first account" 1 \
+    "$(grep -c "Google can ask once more to verify that it is you" "$T/vout")"
 vrun eval 'GOOGLE_ACCOUNTS=(); chrome_signin'
 waitlog '^google-chrome' 1
 check "chrome sign-in: no accounts, one plain sign-in" "google-chrome --new-window https://accounts.google.com/" \

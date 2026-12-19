@@ -455,6 +455,8 @@ chrome_signin() {
             read -rp "Press Enter when you are signed in to $email. " _ <"$TTY"
         done
         echo "To turn on Chrome Sync, click the profile icon (top right) and choose an account."
+        echo "For the first account, Google can ask once more to verify that it is you when"
+        echo "Chrome turns on sync. That is expected."
     else
         chrome_open https://accounts.google.com/
         echo "Sign in to Chrome in the window that opened (profile icon, top right)."
