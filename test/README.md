@@ -19,6 +19,15 @@ test/vm.sh screen F.png      # save the screen of the running VM
 test/vm.sh stop              # stop a VM that this script started
 ```
 
+`gui` boots the disk as the last `run` left it: setup has already run there, so
+you see a login screen and a set-up desktop, not a first start. `gui --reset`
+first restores the clean `just-installed` snapshot. For a first start that you
+drive yourself, from the installer on, use `gui --iso` or `gui --autoinstall F`.
+
+`SETUP_VM_DISK_SIZE` sets the size of a new disk (default `40G`). A full
+devcontainer build with large images needs more: `120G` or so. The file on the
+host grows only as the VM uses space.
+
 `SETUP_VM_DISPLAY` sets the QEMU display of `gui` (default `gtk`; `none` for no
 window).
 
