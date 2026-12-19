@@ -419,8 +419,8 @@ check "main apps: no Drive login, no Drive mount" \
     "rc=0|ok core sudo,ok core menu,skip optional gdrive-mount (no Drive login)" "$(runmain apps)"
 check "main: an unknown mode exits 2" "rc=2|" "$(runmain bogus)"
 # A full run that exits 0 turns the first-login hook off, the way the hook does.
-hookcase() { # hookcase <mode or ""> <dotfiles rc> [no-hook]: run main with stubs; print rc|user file|system file
-    local H=$T/hook
+hookcase() { # hookcase <mode or ""> <dotfiles rc> [no-hook|sudo-password]: run main with stubs; print rc|user file|system file; output in $T/hook-out
+    local H=$T/hook rc
     rm -rf "$H" && mkdir -p "$H/sys" "$H/home"
     [[ ${3:-} == no-hook ]] || : >"$H/sys/setup.desktop"
     (
@@ -428,6 +428,7 @@ hookcase() { # hookcase <mode or ""> <dotfiles rc> [no-hook]: run main with stub
         UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/hook-choices SETUP_SUMMARY_FILE=
         unset XDG_CONFIG_HOME
         sudo() { [[ $1 == -n ]] && shift; "$@"; }
+        [[ ${3:-} == sudo-password ]] && sudo() { return 1; }
         sudo_keepalive() { :; }
         choose_profile() { :; }
         check_hostname() { :; }
@@ -441,14 +442,19 @@ hookcase() { # hookcase <mode or ""> <dotfiles rc> [no-hook]: run main with stub
         switch_remotes() { :; }
         notify-send() { :; }
         main ${1:+"$1"}
-    ) >/dev/null 2>&1
-    echo "rc=$?|$(paste -sd, "$H/home/.config/autostart/setup.desktop" 2>/dev/null)|$([[ -e $H/sys/setup.desktop ]] && echo there || echo gone)"
+    ) 2>&1 | cat >"$T/hook-out" # cat waits for main's tee too
+    rc=${PIPESTATUS[0]}
+    echo "rc=$rc|$(paste -sd, "$H/home/.config/autostart/setup.desktop" 2>/dev/null)|$([[ -e $H/sys/setup.desktop ]] && echo there || echo gone)"
 }
 check "hook: a full run that exits 0 hides it for the user and removes the system file" \
     "rc=0|[Desktop Entry],Hidden=true|gone" "$(hookcase "" 0)"
 check "hook: a failed full run leaves it on" "rc=1||there" "$(hookcase "" 1)"
 check "hook: an apps run leaves it on" "rc=0||there" "$(hookcase apps 0)"
 check "hook: no hook on this machine, nothing written" "rc=0||gone" "$(hookcase "" 0 no-hook)"
+check "hook: sudo needs a password: hidden for the user, the system file stays" \
+    "rc=0|[Desktop Entry],Hidden=true|there" "$(hookcase "" 0 sudo-password)"
+check "hook: sudo needs a password: names the command that removes it for new users" 1 \
+    "$(grep -cxF "To remove it for new users too: sudo rm $T/hook/sys/setup.desktop" "$T/hook-out")"
 # Ctrl+C in a login step stops main too: the app phase does not run.
 rm -f "$T/summary" "$T/apps-ran"
 (
