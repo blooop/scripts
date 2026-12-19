@@ -73,6 +73,10 @@ hook as it is.
 When setup fails, the terminal stays open with the exit status, and the hook runs
 again at the next login.
 
+`xfce4-terminal --hold` keeps the window open after the hook ends, so you can read
+the summary. The hook's last line always says: "Close this window (×) when you have
+read the summary."
+
 When the download fails, the terminal shows the `wget` exit status. With no network
 (exit 4) it shows:
 

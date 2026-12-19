@@ -915,5 +915,12 @@ vrun eval "CHROME_POLICY_DIR='$POL' install_chrome; echo rc=\$?"
 check "chrome step: writes no policy" "rc=0|no" "$(grep '^rc=' "$T/vout")|$([[ -e $T/policy ]] && echo yes || echo no)"
 sleep 0.3 # the background Chrome stubs finish before the temp dir goes
 
+# --- the first-login hooks: xfce4-terminal --hold keeps the window open, so
+# the hook's last line says how to close it, on every exit.
+for y in xubuntu-26.04.yaml xubuntu-26.04-vm.yaml; do
+    check "autoinstall/$y: the hook says how to close its window, on exit" 1 \
+        "$(grep -cE "^ +trap '.*echo \"Close this window \(×\) when you have read the summary.\"' EXIT$" "$HERE/../autoinstall/$y")"
+done
+
 echo "setup_unit: $PASS passed, $FAIL failed"
 ((FAIL == 0))

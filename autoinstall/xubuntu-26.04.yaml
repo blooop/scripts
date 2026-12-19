@@ -38,10 +38,12 @@ autoinstall:
       # in https://github.com/blooop/scripts.
       url=https://blooop.github.io/scripts/setup
       system=/etc/xdg/autostart/setup.desktop
+      script=""
+      # xfce4-terminal --hold keeps this window open after the end: say so.
+      trap 'rm -f "$script"; echo; echo "Close this window (×) when you have read the summary."' EXIT
       echo "Laptop setup. This runs: wget -qO- $url | bash"
       echo
       script=$(mktemp)
-      trap 'rm -f "$script"' EXIT
       command -v nm-online >/dev/null && nm-online -q -t 60
       # wget exit status: 4 is a network failure (no link, no DNS); 8 is an
       # error answer from the site (for example 404). An empty page is a site
