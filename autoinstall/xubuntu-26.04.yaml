@@ -25,6 +25,8 @@ autoinstall:
     install: true
   drivers:
     install: true
+  # All updates, not only security, so that the first boot needs none.
+  updates: all
   late-commands:
     - |
       set -e
