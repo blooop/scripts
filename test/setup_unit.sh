@@ -193,6 +193,7 @@ CH[zerotier]="lab"
 WT_OUT=$'home\n'
 zt_choose
 check "zt ids" "0123456789abcdef" "${ZT_IDS[*]}"
+check "zt checklist: says how to tick and confirm" 1 "$(grep -c 'Networks to join (Space ticks, Enter confirms):' "$T/wt_args")"
 check "zt saved" "home" "${CH[zerotier]}"
 check "zt defaults from saved" "home  off lab  on" "$(sed 's/.*8 //' "$T/wt_args")"
 CH[zerotier]=""

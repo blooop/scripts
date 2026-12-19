@@ -731,7 +731,7 @@ zt_choose() {
             fi
         done
         picked=$(whiptail --title ZeroTier --separate-output --checklist \
-            "Networks to join:" 16 60 8 "${args[@]}" 2>&1 >"$TTY") || return 1
+            "Networks to join (Space ticks, Enter confirms):" 16 60 8 "${args[@]}" 2>&1 >"$TTY") || return 1
         for line in "${nets[@]}"; do
             label=${line% *} id=${line#* }
             in_list "$label" "${picked//$'\n'/ }" && ZT_LABELS+=("$label") && ZT_IDS+=("$id")
