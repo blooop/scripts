@@ -475,10 +475,10 @@ bw_extension_prompt() {
 
 # With google lines in the Bitwarden note, sign in to each account in turn, in
 # one Chrome profile. With none, one sign-in as before. An account that the
-# user confirmed goes in $STATE_DIR/google-signed-in (the email only), and a
+# user confirmed with a plain Enter goes in $STATE_DIR/google-signed-in (the email only), and a
 # later run skips it. SETUP_SIGNIN_AGAIN=1 signs in to every account again.
 chrome_signin() {
-    local email file=$STATE_DIR/google-signed-in todo=() skipped=()
+    local email answer file=$STATE_DIR/google-signed-in todo=() skipped=()
     if ((${#GOOGLE_ACCOUNTS[@]})); then
         for email in "${GOOGLE_ACCOUNTS[@]}"; do
             if [[ ${SETUP_SIGNIN_AGAIN:-0} != 1 ]] && grep -qxF -- "$email" "$file" 2>/dev/null; then
@@ -492,8 +492,12 @@ chrome_signin() {
         for email in "${todo[@]}"; do
             echo "Sign in to $email (with the Bitwarden passkey if the extension is installed, otherwise with the password)."
             chrome_open "$(google_add_url "$email")"
-            if read -rp "Press Enter when you are signed in to $email. " _ <"$TTY" &&
-                ! grep -qxF -- "$email" "$file" 2>/dev/null; then
+            answer=""
+            read -rp "Press Enter when you are signed in to $email (or type s and Enter to skip it). " answer <"$TTY" ||
+                continue
+            if [[ -n $answer ]]; then
+                echo "Skipped $email; the next run asks again."
+            elif ! grep -qxF -- "$email" "$file" 2>/dev/null; then
                 mkdir -p "$STATE_DIR" && printf '%s\n' "$email" >>"$file"
             fi
         done

@@ -822,6 +822,13 @@ check "chrome sign-in, no extension: no extension prompt" 0 "$(grep -c 'Bitwarde
 printf '\n\n\n\n\n\n' >"$T/enters"
 SIGNED=$VH/.local/state/setup/google-signed-in
 rm -f "$SIGNED"
+vrun eval 'GOOGLE_ACCOUNTS=(a@example.com); chrome_signin'
+check "chrome sign-in: no Enter (end of input) records nothing" "no file" "$([[ -e $SIGNED ]] && echo file || echo no file)"
+# Each read opens $TTY again, so this file answers 's' to every account.
+printf 's\n' >"$T/skip"
+vrun eval "TTY='$T/skip' GOOGLE_ACCOUNTS=(a@example.com); chrome_signin"
+check "chrome sign-in: 's' skips the account and records nothing" "no file|1" \
+    "$([[ -e $SIGNED ]] && echo file || echo no file)|$(grep -c '^Skipped a@example.com; the next run asks again.$' "$T/vout")"
 vrun eval "TTY='$T/enters' GOOGLE_ACCOUNTS=(a@example.com b@example.com); chrome_signin"
 waitlog '^google-chrome' 2
 check "chrome sign-in: the signed-in accounts are recorded, emails only" $'a@example.com\nb@example.com' "$(cat "$SIGNED")"
