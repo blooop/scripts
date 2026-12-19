@@ -446,6 +446,21 @@ check "hook: a full run that exits 0 hides it for the user and removes the syste
 check "hook: a failed full run leaves it on" "rc=1||there" "$(hookcase "" 1)"
 check "hook: an apps run leaves it on" "rc=0||there" "$(hookcase apps 0)"
 check "hook: no hook on this machine, nothing written" "rc=0||gone" "$(hookcase "" 0 no-hook)"
+# Ctrl+C in a login step stops main too: the app phase does not run.
+rm -f "$T/summary" "$T/apps-ran"
+(
+    UNATTENDED=0 STEPS=() TICK=() CH=() STATE_DIR=$T/state CHOICES_FILE=$T/int-choices SETUP_SUMMARY_FILE=$T/summary
+    sudo_keepalive() { :; }
+    choose_items() { :; }
+    # shellcheck disable=SC2016 # eval expands it in the step
+    login_phase() { run_step optional chrome-signin eval 'kill -INT $BASHPID; sleep 0.2'; }
+    app_phase() { : >"$T/apps-ran"; }
+    notify-send() { :; }
+    main apps
+) >/dev/null 2>&1
+check "main: Ctrl+C in a login step exits 130, marks the step, runs no app" \
+    "rc=130|ok core sudo,ok core menu,fail optional chrome-signin (interrupted)|no apps" \
+    "rc=$?|$(paste -sd, "$T/summary" 2>/dev/null)|$([[ -e $T/apps-ran ]] && echo apps ran || echo no apps)"
 RUN_ITEMS=(b.sh login_x.sh install_zerotier.sh gdrive install_bitwarden_extension.sh)
 check "app phase skips login items, zerotier and the Bitwarden extension" "run_script b.sh" "$(calls app_phase)"
 # The Bitwarden extension item runs after the Chrome step and before the logins,
