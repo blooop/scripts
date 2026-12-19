@@ -52,7 +52,7 @@ BW_EXT_ITEM=install_bitwarden_extension.sh
 PROFILES=(personal shared)
 export PATH="$HOME/.pixi/bin:$PATH"
 
-declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=() GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=()
+declare -a ITEMS=() STEPS=() RUN_ITEMS=() ZT_IDS=() ZT_LABELS=() GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=() DOCKER_REGISTRIES=()
 declare -A DESC=() DEF=() STAGE=() TICK=() CH=()
 PROFILE="" SUDO_PID="" GITHUB_OK=0 CHOSEN=0 DOTFILES_KEPT=0
 
@@ -447,8 +447,9 @@ sys.stdout.write(value or "")
 
 # setup accounts: one Bitwarden secure note, one "<kind> <email>" per line.
 # kind google: a Google account to sign in to in Chrome. kind gcloud: an
-# account for login_gcloud.sh. Blank lines and lines that start with # are
-# skipped. A bad line gets a warning with its line number only.
+# account for login_gcloud.sh. kind docker-registry: a registry host that
+# Docker gets its credentials for from gcloud. Blank lines and lines that start
+# with # are skipped. A bad line gets a warning with its line number only.
 accounts_parse_note() {
     local line kind email rest n=0
     while IFS= read -r line || [[ -n $line ]]; do
@@ -457,10 +458,11 @@ accounts_parse_note() {
         kind="" email="" rest=""
         read -r kind email rest <<<"$line"
         [[ -z $kind || $kind == \#* ]] && continue
-        if [[ $kind =~ ^(google|gcloud)$ && $email =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ && -z $rest ]]; then
+        if [[ $kind =~ ^(google|gcloud)$ && $email =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ && -z $rest ]] ||
+            [[ $kind == docker-registry && $email =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}$ && -z $rest ]]; then
             printf '%s %s\n' "$kind" "$email"
         else
-            warn "Bitwarden note '$BW_ACCOUNTS_ITEM', line $n is not '<google|gcloud> <email>'; skipped."
+            warn "Bitwarden note '$BW_ACCOUNTS_ITEM', line $n is not '<google|gcloud> <email>' or 'docker-registry <host>'; skipped."
         fi
     done
     return 0
@@ -469,13 +471,14 @@ accounts_parse_note() {
 # Fill GOOGLE_ACCOUNTS and GCLOUD_ACCOUNTS from the note. No note: both stay empty.
 load_accounts() {
     local note kind email
-    GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=()
+    GOOGLE_ACCOUNTS=() GCLOUD_ACCOUNTS=() DOCKER_REGISTRIES=()
     [[ -n ${BW_SESSION:-} ]] || return 0
     note=$(bw_field "$BW_ACCOUNTS_ITEM" 2 notes) || return 0
     while read -r kind email; do
         case $kind in
             google) GOOGLE_ACCOUNTS+=("$email") ;;
             gcloud) GCLOUD_ACCOUNTS+=("$email") ;;
+            docker-registry) DOCKER_REGISTRIES+=("$email") ;;
         esac
     done < <(accounts_parse_note <<<"$note")
 }
@@ -655,13 +658,25 @@ login_script() {
 gcloud_login() {
     local email rc=0
     if ((!${#GCLOUD_ACCOUNTS[@]})); then
-        run_script login_gcloud.sh
-        return
+        run_script login_gcloud.sh || rc=1
+    else
+        for email in "${GCLOUD_ACCOUNTS[@]}"; do
+            run_script login_gcloud.sh "$email" || rc=1
+        done
     fi
-    for email in "${GCLOUD_ACCOUNTS[@]}"; do
-        run_script login_gcloud.sh "$email" || rc=1
-    done
+    gcloud_docker || rc=1
     return "$rc"
+}
+
+# gcloud_docker: make Docker get its credentials for each docker-registry host
+# in the note from gcloud (credHelpers in ~/.docker/config.json). A gcloud
+# login alone does not let docker pull from those registries.
+gcloud_docker() {
+    local hosts
+    ((${#DOCKER_REGISTRIES[@]})) || return 0
+    hosts=$(IFS=,; echo "${DOCKER_REGISTRIES[*]}")
+    echo "Docker gets its credentials from gcloud for: $hosts"
+    PATH="$HOME/.pixi/bin:$PATH" gcloud auth configure-docker "$hosts" --quiet
 }
 
 login_phase() {

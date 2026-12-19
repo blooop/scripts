@@ -647,19 +647,19 @@ waitlog() { # waitlog <pattern> <count>: Chrome starts in the background; wait u
         sleep 0.1
     done
 }
-ACCOUNTS=$'# work and home\r\ngoogle a+b@example.com\r\n\r\ngcloud work@example.com\n  # indented comment\ngoogle two words@example.com\nyahoo x@example.com\ngoogle not-an-email\ngoogle c@example.com'
+ACCOUNTS=$'# work and home\r\ngoogle a+b@example.com\r\n\r\ngcloud work@example.com\n  # indented comment\ngoogle two words@example.com\nyahoo x@example.com\ngoogle not-an-email\ngoogle c@example.com\ndocker-registry eu-docker.pkg.dev\ndocker-registry Not_A_Host'
 
 check "accounts note: kinds, comments, CR, bad lines skipped, no final newline" \
-    $'google a+b@example.com\ngcloud work@example.com\ngoogle c@example.com' \
+    $'google a+b@example.com\ngcloud work@example.com\ngoogle c@example.com\ndocker-registry eu-docker.pkg.dev' \
     "$(accounts_parse_note <<<"$ACCOUNTS" 2>/dev/null)"
 check "accounts note: a bad line warns with its number, not its text" \
-    "WARNING: Bitwarden note 'setup accounts', line 6 is not '<google|gcloud> <email>'; skipped.|3|0" \
+    "WARNING: Bitwarden note 'setup accounts', line 6 is not '<google|gcloud> <email>' or 'docker-registry <host>'; skipped.|4|0" \
     "$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | head -1)|$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | wc -l)|$(accounts_parse_note <<<"$ACCOUNTS" 2>&1 >/dev/null | grep -c example.com)"
 
 vault "$ACCOUNTS" ""
 # shellcheck disable=SC2016 # eval expands it in vrun
-vrun eval 'load_accounts; echo "G=${GOOGLE_ACCOUNTS[*]}|C=${GCLOUD_ACCOUNTS[*]}"'
-check "load_accounts: exact note only, split by kind" "G=a+b@example.com c@example.com|C=work@example.com" "$(grep '^G=' "$T/vout")"
+vrun eval 'load_accounts; echo "G=${GOOGLE_ACCOUNTS[*]}|C=${GCLOUD_ACCOUNTS[*]}|D=${DOCKER_REGISTRIES[*]}"'
+check "load_accounts: exact note only, split by kind" "G=a+b@example.com c@example.com|C=work@example.com|D=eu-docker.pkg.dev" "$(grep '^G=' "$T/vout")"
 vault "" ""
 # shellcheck disable=SC2016
 vrun eval 'GOOGLE_ACCOUNTS=(stale@example.com); load_accounts; echo "G=${GOOGLE_ACCOUNTS[*]}|C=${GCLOUD_ACCOUNTS[*]}"'
@@ -712,6 +712,10 @@ check "gcloud: one login per account from the note" \
     "$(grep '^gcloud' "$T/vlog" | paste -sd'|')"
 vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(); gcloud_login"
 check "gcloud: no account in the note, one plain login" "gcloud auth login --update-adc" "$(grep '^gcloud' "$T/vlog")"
+vrun eval "SETUP_DIR='$REPO' GCLOUD_ACCOUNTS=(work@example.com) DOCKER_REGISTRIES=(a-docker.pkg.dev b-docker.pkg.dev); gcloud_login"
+check "gcloud: the login, then one configure-docker for all the registries" \
+    "gcloud auth login --update-adc work@example.com|gcloud auth configure-docker a-docker.pkg.dev,b-docker.pkg.dev --quiet" \
+    "$(grep '^gcloud' "$T/vlog" | paste -sd'|')"
 
 POL=$T/policy/managed
 vrun eval "CHROME_POLICY_DIR='$POL' bash '$REPO/install_bitwarden_extension.sh'"
@@ -733,8 +737,8 @@ check "login phase: steps in order" \
 check "login phase: the vault is read before the first GitHub call" "bw" \
     "$(grep -E '^(bw|gh) ' "$T/vlog" | head -1 | cut -d' ' -f1)"
 check "login phase: Chrome got the accounts, gcloud the work account" \
-    "2|gcloud auth login --update-adc work@example.com" \
-    "$(grep -c '^google-chrome --new-window https://accounts.google.com/AddSession' "$T/vlog")|$(grep '^gcloud' "$T/vlog")"
+    "2|gcloud auth login --update-adc work@example.com|gcloud auth configure-docker eu-docker.pkg.dev --quiet" \
+    "$(grep -c '^google-chrome --new-window https://accounts.google.com/AddSession' "$T/vlog")|$(grep '^gcloud' "$T/vlog" | paste -sd'|')"
 
 # Unattended: the same vault, and no stub runs at all.
 vrun eval "UNATTENDED=1 MODE=full RUN_ITEMS=(login_gcloud.sh gdrive) STAGE=([login_gcloud.sh]=login [gdrive]=login); login_phase"
@@ -743,8 +747,9 @@ check "unattended login phase: no bw, Chrome, gh or gcloud call" "" "$(cat "$T/v
 # Apps mode with only gcloud ticked still unlocks Bitwarden for the gcloud account.
 vault "$ACCOUNTS" ""
 vrun eval "SETUP_DIR='$REPO' MODE=apps RUN_ITEMS=(login_gcloud.sh) STAGE=([login_gcloud.sh]=login); login_phase"
-check "apps login phase, gcloud only: the note gives the account" "gcloud auth login --update-adc work@example.com" \
-    "$(grep '^gcloud' "$T/vlog")"
+check "apps login phase, gcloud only: the note gives the account and the registry" \
+    "gcloud auth login --update-adc work@example.com|gcloud auth configure-docker eu-docker.pkg.dev --quiet" \
+    "$(grep '^gcloud' "$T/vlog" | paste -sd'|')"
 
 # A token item with an empty password: a warning, then the browser login.
 python3 -c 'import json; print(json.dumps([{"name": "github token", "type": 1, "login": {"username": "", "password": ""}}]))' >"$T/vault.json"

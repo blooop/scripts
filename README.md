@@ -23,6 +23,7 @@ The Google accounts to sign in to. One account per line, as `<kind> <email>`:
 google you@example.com
 google you@work.example.com
 gcloud you@work.example.com
+docker-registry europe-docker.pkg.dev
 ```
 
 - `google`: Chrome opens the Google sign-in page with this email filled in, one
@@ -34,6 +35,11 @@ gcloud you@work.example.com
   It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
   Each run makes its account the active one and writes the application default
   credentials, so the last `gcloud` line wins. Most people need only one.
+- `docker-registry`: a registry host, such as an Artifact Registry
+  `<region>-docker.pkg.dev`. After the gcloud login, `setup.sh` runs
+  `gcloud auth configure-docker` for these hosts, so `docker pull` from them
+  uses the gcloud account. Without it, the pull fails with "Unauthenticated
+  request".
 
 A line that does not fit gets a warning with its line number and is skipped.
 
