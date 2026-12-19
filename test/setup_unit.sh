@@ -229,6 +229,13 @@ check "zt old file with an empty answer: loads as 'not asked'" "home  on lab  on
 BW_NOTE="" WT_OUT=abcdefabcdefabcd
 zt_choose
 check "zt no note: asks for one id" "abcdefabcdefabcd" "${ZT_IDS[*]}"
+check "zt no note: the prompt names the note and its line format" 1 \
+    "$(grep -c "No Bitwarden note 'zerotier networks'.*'<label> <16-hex-id>'" "$T/wt_args")"
+BW_NOTE=$'home 123\nlab' WT_OUT=abcdefabcdefabcd
+zt_choose
+check "zt note with no valid line: says so, not 'no note'" "1|0|abcdefabcdefabcd" \
+    "$(grep -c "Bitwarden note 'zerotier networks' has no valid line.*'<label> <16-hex-id>', for example 'home 0123456789abcdef'" "$T/wt_args")|$(grep -c 'No Bitwarden note' "$T/wt_args")|${ZT_IDS[*]}"
+BW_NOTE=""
 WT_OUT=nothex
 zt_choose 2>/dev/null
 check "zt bad id fails" 1 "$?"

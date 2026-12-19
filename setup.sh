@@ -712,10 +712,12 @@ ZT_NONE="(none)"
 # Fill ZT_IDS (and ZT_LABELS) from the note and a checklist, or ask for one ID.
 # Ticking no network is a valid answer: it returns 0 with ZT_IDS empty.
 zt_choose() {
-    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-}
+    local note="" nets=() line label id args=() picked saved=${CH[zerotier]:-} why
+    local format="Each line is '<label> <16-hex-id>', for example 'home 0123456789abcdef'."
     ZT_IDS=() ZT_LABELS=()
-    if [[ -n ${BW_SESSION:-} ]]; then
-        note=$(bw_field "$BW_ZT_ITEM" 2 notes)
+    why="No Bitwarden note '$BW_ZT_ITEM'. $format"
+    if [[ -n ${BW_SESSION:-} ]] && note=$(bw_field "$BW_ZT_ITEM" 2 notes); then
+        why="Bitwarden note '$BW_ZT_ITEM' has no valid line. $format"
     fi
     mapfile -t nets < <(zt_parse_note <<<"$note")
     if ((${#nets[@]})); then
@@ -737,8 +739,8 @@ zt_choose() {
         CH[zerotier]=${ZT_LABELS[*]:-$ZT_NONE}
     else
         id=$(whiptail --title ZeroTier --inputbox \
-            "No Bitwarden note '$BW_ZT_ITEM'. ZeroTier network ID (16 hex digits):" \
-            10 70 2>&1 >"$TTY") || return 1
+            "$why"$'\n\n'"ZeroTier network ID (16 hex digits):" \
+            12 70 2>&1 >"$TTY") || return 1
         [[ $id =~ ^[0-9a-fA-F]{16}$ ]] || { warn "not a network ID"; return 1; }
         ZT_IDS=("${id,,}")
     fi
