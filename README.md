@@ -36,7 +36,7 @@ docker-registry europe-docker.pkg.dev
   If the sign-in fails, type `s` and Enter: `setup.sh` goes on to the next
   account and does not write the email, so the next run asks again.
   Set `SETUP_SIGNIN_AGAIN=1` to sign in to every account again.
-- `gcloud`: the account for `login_gcloud.sh` (ticked in the menu by default).
+- `gcloud`: the account for `login_gcloud.sh` (ticked by default on a first run).
   It runs `gcloud auth login --update-adc <email>`, once per `gcloud` line.
   Each run makes its account the active one and writes the application default
   credentials, so the last `gcloud` line wins. Most people need only one.
